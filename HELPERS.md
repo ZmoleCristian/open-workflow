@@ -1,0 +1,52 @@
+# Optional Workflow Helpers (`open_workflow::helpers`)
+
+The optional `helpers` feature (`open_workflow::helpers`) provides opt-in procedure authoring, host resource injection, typed and dynamic JSON callers, structured control blocks, checkpoint handoff/resume, and faithful portable export on top of the shared Open Workflow 1.1.0 executor.
+
+Standard Open Workflow 1.1.0 conformance coverage is tracked separately in [CONFORMANCE.md](CONFORMANCE.md).
+
+---
+
+## 1. Shared Execution Rules vs Helper-Specific Features
+
+| Concern | Scope | Implementation Details |
+|---|---|---|
+| **Standard Open Workflow 1.1.0 execution** | Shared (`WorkflowEngine`) | `WorkflowEngine::execute` and `HelperRuntime::execute_standard` run the exact same engine. |
+| **jq evaluation & `${ ... }` template scanning** | Shared (`src/expression/`) | `WorkflowEngine`, `HelperRuntime`, and the portable exporter share `jaq-core` (`eval_jq`) and the single jq-string-interpolation-aware brace scanner (`find_expression_close_byte` / `is_wrapped_expression` in [src/expression/eval.rs](src/expression/eval.rs)). |
+| **JSON Schema Draft 2020-12, `Clock`, `EventBus`** | Shared (`src/schema/`, `src/clock/`, `src/events/`) | Identical validator, virtual/system clock, and event bus across standard workflows and helper procedures. |
+| **Portable Open Workflow 1.1.0 export** | Helper export ([src/helpers/export.rs](src/helpers/export.rs), [src/helpers/export_expr.rs](src/helpers/export_expr.rs), [src/helpers/export_lower.rs](src/helpers/export_lower.rs), [src/helpers/export_loops.rs](src/helpers/export_loops.rs), [src/helpers/export_verify.rs](src/helpers/export_verify.rs)) | Uses `jaq_core::load::{Lexer, Parser, span}` to distinguish jq lexical bindings (`as <pat>`, `reduce`, `foreach`, `def`, `label`/`break`, `$__loc__`) from helper locals across nested scopes, string interpolations `"\(...)"`, literal strings, `#` comments (including odd-backslash line continuations), `{ $x }` object shorthand, and dynamic object keys. Free helper variables lower to existence-checked `$context` lookups (matching `HelperRuntime` `ERROR_TYPE_EXPRESSION` 400 faults), `$locals` filters internal `__ow_*` keys, standalone jq expressions preserve exact cardinality (`empty` -> `null`, multi-output -> array), `for_each` validates array input with `ERROR_TYPE_VALIDATION` (400), `postcondition` details are emitted verbatim, and `verify_exported_workflow_jq` compiles every generated jq expression in the reloaded workflow before returning `Executable`. |
+| **Tagged `match` extraction & dispatch** | Helper runtime & export ([src/helpers/exec_match.rs](src/helpers/exec_match.rs), [src/helpers/export_expr.rs](src/helpers/export_expr.rs), [src/helpers/export_lower.rs](src/helpers/export_lower.rs)) | Discriminant is evaluated once and bound to `$matched` (or `matched_as`). Export encodes tag extraction as `{ ok: true, tag }` or `{ ok: false, error }` without magic sentinel strings. Malformed inputs (missing implicit `kind`, missing explicit `tag_field`, or non-object for explicit `tag_field`) fault with `ERROR_TYPE_VALIDATION` (400) before any branch, `default`, `bind_as`, `postcondition`, or trailing step runs. Valid unknown tags dispatch to `default` (or fault with `ERROR_TYPE_VALIDATION` 400). All JSON value types (`""`, `false`, `0`, `null`, arrays, canonicalized-key objects) match identically on native and exported paths. |
+| **Loop & `match` lexical scope invariants** | Helper runtime & export ([src/helpers/exec_blocks.rs](src/helpers/exec_blocks.rs), [src/helpers/export_loops.rs](src/helpers/export_loops.rs)) | Temporary `for_each` `item_as`/`index_as` bindings are scoped strictly to the loop body and always restored to their pre-loop snapshot (preserving absent vs present `null`) on normal exit, `break`, `continue`, `return`, and resumed `handoff` checkpoints. Updates to unshadowed outer variables persist; loop-local variables are dropped; `collect_as` writes after scope restoration; `match` restores `matched_as` even on `break`/`continue`. |
+| **Host-bound capabilities & continuations** | Helper-only ([src/helpers/exec.rs](src/helpers/exec.rs), [src/helpers/exec_blocks.rs](src/helpers/exec_blocks.rs)) | `HostResources`, async `HostTaskHandler`, `WaitObserver`, `EvidenceCollector`, `DispatchState::DispatchedUncertain` retry guards, handoff-sealed outer `RetryBlock` continuation (`handoff_consumed = true` after resume so an enclosing `retry` never replays a completed `handoff`, while fresh post-resume inner `retry` blocks remain eligible), `while.deadline_ms`, `RangeSpec` overrides, and JSON-serializable `Checkpoint` (`format_version = 1`) continuations across `handoff`. |
+
+---
+
+## 2. Non-Portable Export Diagnostics
+
+Before producing an `Executable` standard Open Workflow artifact, `export_procedure_portable` validates every step, expression, template, and pure child procedure. Any host-bound construct or generated-jq compilation error returns `PortableExportOutcome::NonPortable { diagnostics, diagnostic_outline }` with structured `procedure`, `source_file`, original `step_path`, `label`, `generated_path` (when lowered), `call_site` (when originating inside a child procedure, kept separate from the child definition location), `capability`, and `reason`:
+
+| Capability Code | Rejected Construct |
+|---|---|
+| `<task_name>` / `<observer>` / `host.handoff` / `helper.retry` / `helper.while.deadline_ms` | Host-bound steps (`call_native`, native `match` discriminant, `wait_any`, `handoff`, `retry`, `while.deadline_ms`). |
+| `child:<ns>/<name>/<ver>` | Missing/unregistered or non-portable child procedure. |
+| `helper.expr.syntax` | Unparseable jq expressions, malformed `reduce`/`foreach` arity, or unterminated `${ ... }` templates. |
+| `helper.expr.module` | jq `module`/`import`/`include` directives or module-qualified `$mod::var` references. |
+| `helper.expr.reserved_name` | Helper bindings (`bind_as`, `item_as`, `index_as`, `collect_as`, `matched_as`) or jq variable references using the reserved internal prefix `__ow_`. |
+| `helper.control_flow` | `break` or `continue` outside any enclosing `for_each`/`while` loop. |
+| `helper.export` | Post-serialization YAML or generated-jq compilation failure (`verify_exported_workflow_jq`). |
+
+---
+
+## 3. Test Coverage
+
+All helper integration tests live under `tests/`:
+
+| Test Suite | Covered Capabilities |
+|---|---|
+| [tests/helpers.rs](tests/helpers.rs) | Disk & dynamic catalog loading (`ProcedureLoader`), native tasks (`run_json` vs `run_typed`), isolated `HostResources`, bindings & child scope privacy, structured `match` branching & postconditions, `wait_any` with `VirtualClock` & `EventBus`, `while`/`for_each` loops, labels/ranges/`handoff` checkpoints, structured failures/retries/evidence isolation, multi-host catalog execution, and standard corpus equivalence with helpers on/off. |
+| [tests/feature_profiles.rs](tests/feature_profiles.rs) | `--no-default-features --features helpers` compilation and execution with zero network/protocol/process optional dependencies. |
+| [tests/helpers_handoff_retry.rs](tests/helpers_handoff_retry.rs) | Handoff-sealed outer `retry` blocks across checkpoint resume (including nested retries and child-procedure handoffs), fresh post-resume inner retries, and `DispatchedUncertain` non-retry protection. |
+| [tests/helpers_export_diagnostics.rs](tests/helpers_export_diagnostics.rs) | Original `procedure`, `source_file`, `step_path`, `label`, `generated_path`, and `call_site` preservation on top-level, nested, postcondition, and child-procedure jq export errors. |
+| [tests/helpers_export_and_parity.rs](tests/helpers_export_and_parity.rs) | Portable export execution parity, `NonPortable` diagnostics, 45-case standard API comparison, and 3-path behavioral parity (`StandardDirect` vs `HelperNative` vs `PortableExportStandard`). |
+| [tests/helpers_jq_and_scoping.rs](tests/helpers_jq_and_scoping.rs) | AST-based jq lexical bindings (`as <pat>`, shadowing, interpolation, reserved prefixes), loop scope restoration on normal exit/`break`/`continue`/`return`/resume, `collect_as` precedence, and all four scheduler modes. |
+| [tests/helpers_match_and_export.rs](tests/helpers_match_and_export.rs) | Strict missing-tag vs unknown-tag `match` dispatch, zero sentinel collision, all JSON value types, nested `match`, early `return`, `for_each` non-array validation, and exact `empty`/multi-output cardinality. |
+| [tests/helpers_jq_comments_and_export.rs](tests/helpers_jq_comments_and_export.rs) | Trailing and backslash-continued jq `#` comments across all export composition sites while preserving `#` inside string literals. |

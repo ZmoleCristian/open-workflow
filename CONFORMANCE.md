@@ -1,0 +1,139 @@
+# Open Workflow 1.1.0 Conformance & Verification
+
+- **Specification target:** [Open Workflow 1.1.0](https://github.com/open-workflow-specification/specification/tree/v1.1.0) (upstream commit `09ad1deea8a8bb9d34bfded261b14c054dcf92c7`), pinned under `conformance/upstream/`.
+- **Scope:** This ledger covers the standard Open Workflow 1.1.0 Rust runtime (`src/`), modular Cargo feature profiles (`default = ["full"]`, minimal `--no-default-features`, `--features helpers`, per-protocol & `process` features), the conformance calibration adapter (`examples/open-workflow-adapter.rs`), and integration tests (`tests/`).
+- **Conformance claim status:** **Open (not claiming 100% end-to-end live interoperability).** All 45 calibration scenarios pass and the Rust test suites cover every core task family, data flow stage, error type, scheduler mode, and built-in transport. Four explicit interoperability/specification boundaries remain outside live-verified coverage:
+  1. **gRPC TLS (`h2`) & streaming RPCs (`M31`):** built-in `ProtobufGrpcTransport` covers unary plaintext HTTP/2 (`h2c`); TLS and streaming require a host `GrpcTransport` implementation.
+  2. **AsyncAPI TLS (`https`/`wss`, `M28b`) & 17 external broker protocols (`M29`):** plaintext `http`/`ws` are live-peer verified; `https`/`wss` are wired via `rustls` without a live TLS test peer; `memory` is an in-process test broker; the 17 external broker protocols require a host `AsyncApiBroker`.
+  3. **Live container daemon lifecycle (`M36b`):** `run.container` parsing, validation, and runner delegation are verified via a spy; live Docker execution requires a running Docker daemon (`/var/run/docker.sock`).
+  4. **Upstream `$secrets` scope contradiction (`M13`):** `conformance/upstream/dsl.md:412` conflicts with `conformance/upstream/dsl.md:470-476` (documented in Section 3).
+
+Optional helpers (`open_workflow::helpers`) are documented separately in [HELPERS.md](HELPERS.md).
+
+---
+
+## 1. Verification Totals
+
+All categories below are counted independently; checker self-tests and helper tests are never folded into Open Workflow 1.1.0 specification totals.
+
+| Category | Verified | Partial / Pluggable | Environment-Blocked | Disputed (Spec Conflict) | Total Denominator | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| **Applicable Mandatory (`MUST`)** | 38 | 3 | 1 | 1 | **43** | Inventory `M01–M41` (with `M28a`/`M28b` and `M36a`/`M36b` split). Partial: `M28b` (AsyncAPI `https`/`wss` TLS unverified live), `M29` (AsyncAPI 17 external brokers), `M31` (gRPC TLS & streaming). Blocked: `M36b` (live Docker daemon). Disputed: `M13` (`$secrets` scope). |
+| **Recommendations (`SHOULD`)** | 6 | 0 | 0 | 0 | **6** | Inventory `S01`, `S02`, `S03a` (`every`), `S03b` (`after`), `S03c` (`cron`), `S03d` (`on`). |
+| **Defined Optional (`MAY` / Conditional)** | 3 | 0 | 0 | 0 | **3** | Inventory `O01` (MCP HTTP+STDIO all 7 methods), `O02` (optional `status-changed` events), `O03` (explicit rejection of unsupported alternative expression languages). |
+| **Calibration Scenarios (`verify.py --full`)** | 45 | 0 | 0 | 0 | **45** | `ctk-local: 17/17`, `ctk-transport: 10/10`, `extra: 18/18`. |
+| **Evaluator Self-Tests (`selfcheck.py`)** | 10 | 0 | 0 | 0 | **10** | Checker validation only; not a runtime test. |
+
+---
+
+## 2. Specification Obligation Inventory
+
+Columns: **P** = Parsed, **V** = Validated, **E** = Executed, **I** = Live/Independent Interop (`n/a` for pure in-process clauses).
+
+### A. Document, Parsing, and Structural Validation
+
+| ID | Source Anchor | Strength | Observable Contract | Implementation | Test Evidence | P/V/E/I | Disposition |
+|---|---|---|---|---|---|---|---|
+| **M01** | `dsl-reference.md#workflow`, `schema/workflow.yaml` | MUST | Parse equivalent YAML and JSON workflow definitions (`document`, `do`, `input`, `output`, `use`, `timeout`, `schedule`, `evaluate`). | `src/model/parse.rs` | All 45 calibration cases; `spec_parsing_and_flow::yaml_and_json_definitions_execute_identically` | Y/Y/Y/n/a | **Verified** |
+| **M02** | `schema/workflow.yaml` (`unevaluatedProperties: false`) | MUST | Reject unknown properties on workflow and tasks, invalid `document` semver/DNS labels, and empty `do` lists. | `src/model/parse_helpers.rs`, `src/model/validate.rs` | `spec_parsing_and_flow::validation_rejects_invalid_definitions` | Y/Y/Y/n/a | **Verified** |
+| **M03** | `dsl-reference.md#task`, `schema/workflow.yaml` | MUST | Enforce mutually exclusive task kind keys across the 12 mandatory task types. | `src/model/parse_task.rs`, `src/model/validate.rs` | `spec_parsing_and_flow::validation_rejects_invalid_definitions` | Y/Y/Y/n/a | **Verified** |
+| **M04** | `dsl-reference.md#evaluate`, `dsl.md#runtime-expressions` | MUST | Support default `evaluate.language: jq` and `evaluate.mode: strict \| loose`; reject unsupported languages explicitly rather than running as `jq`. | `src/model/validate.rs`, `src/runtime/engine.rs` | `runtime_flow_and_traces::unrecognized_evaluate_language_rejected_and_adapter_preserves_null_input` | Y/Y/Y/n/a | **Verified** |
+
+### B. Data Flow, Expressions, and Schemas
+
+| ID | Source Anchor | Strength | Observable Contract | Implementation | Test Evidence | P/V/E/I | Disposition |
+|---|---|---|---|---|---|---|---|
+| **M05** | `dsl.md#data-flow:240-310` | MUST | Execute exact 11-stage data flow: workflow input schema -> `input.from` -> task `if` -> task input schema -> `input.from` -> task -> `output.as` -> task output schema -> `export.as` (default `$context`) -> `export.schema` -> workflow `output.as` -> workflow output schema. | `src/runtime/engine.rs` | `ctk/data-flow.feature:*`, `extra/data`, `extra/schema-*`, `spec_parsing_and_flow::data_flow_11_stage_order_and_task_schemas` | Y/Y/Y/n/a | **Verified** |
+| **M06** | `dsl.md#data-flow:269-275`, `dsl-reference.md#export` | MUST | Validate `export.schema` whenever supplied even when `export.as` is omitted (validating default existing `$context`), blocking dependent tasks on failure. | `src/runtime/engine.rs`, `src/runtime/listen_exec.rs` | `runtime_flow_and_traces::export_schema_validates_even_when_export_as_is_absent`, `listen_foreach_end_and_export_schema_without_as_plus_detached_run` | Y/Y/Y/n/a | **Verified** |
+| **M07** | `dsl-reference.md#schema` | MUST | Validate inline and external JSON Schema Draft 2020-12 documents, faulting with Validation Error (400). | `src/schema/validate.rs` | `extra/schema-input-*`, `extra/schema-output-*`, `spec_parsing_and_flow::data_flow_11_stage_order_and_task_schemas` | Y/Y/Y/n/a | **Verified** |
+| **M08** | `dsl.md#runtime-expressions:386-399` | MUST | Preserve full `jq` generator cardinality (0 -> `null`, 1 -> as-is, N -> array, value-then-error -> Expression Error 400). | `src/expression/jq_eval.rs` | `ctk/expression.feature:*`, `spec_parsing_and_flow::expressions_support_strict_loose_interpolation_descriptors_and_no_input_injection` | Y/Y/Y/n/a | **Verified** |
+| **M09** | `dsl.md#runtime-expressions:378-384` | MUST | Support `strict` (`${ }`) and `loose` evaluation modes and embedded string interpolation (including nested jq `\(...)` string interpolation and `#` comments inside `${ }`). | `src/expression/eval.rs` | `ctk/expression.feature:*`, `spec_parsing_and_flow::expressions_*`, `helpers_jq_and_scoping::jq_lexical_bindings_*` | Y/Y/Y/n/a | **Verified** |
+| **M10** | `dsl.md#runtime-expressions:401-403` | MUST | Never parse or evaluate `${ ... }` syntax originating from input data (no expression injection). | `src/expression/eval.rs` | `spec_parsing_and_flow::expressions_support_strict_loose_interpolation_descriptors_and_no_input_injection` | Y/Y/Y/n/a | **Verified** |
+| **M11** | `dsl.md#runtime-expression-arguments:405-478` | MUST | Provide all 8 runtime expression arguments (`$context`, `$input`, `$output`, `$secrets`, `$authorization`, `$task`, `$workflow`, `$runtime`) with raw/transformed descriptors and `dateTimeDescriptor`. | `src/runtime/context.rs`, `src/runtime/engine.rs`, `src/runtime/call_exec.rs` | `ctk/data-flow.feature:*`, `spec_parsing_and_flow::expressions_*`, `spec_protocols_processes::live_http_auth_oauth2_oidc_digest_redirect_and_openapi3` | Y/Y/Y/n/a | **Verified** |
+| **M12** | `dsl.md#secret:188-193` | MUST | Enforce `use.secrets` declaration and host provisioning; raise Authorization Error (403) on undeclared or missing secret access. | `src/expression/eval.rs`, `src/runtime/context.rs` | `spec_parsing_and_flow::undeclared_or_missing_secret_raises_authorization_403` | Y/Y/Y/n/a | **Verified** |
+| **M13** | `dsl.md#runtime-expression-arguments:412` vs `470-476` | MUST | **`$secrets` availability scope conflict** (see Section 3). | `src/runtime/context.rs` | `spec_parsing_and_flow::undeclared_or_missing_secret_raises_authorization_403`, `spec_protocols_processes::live_http_auth_oauth2_oidc_digest_redirect_and_openapi3` | Y/Y/Y/n/a | **Disputed** |
+
+### C. Control Flow, Guards, Iteration, and Concurrency (12 Mandatory Task Kinds)
+
+| ID | Source Anchor | Strength | Observable Contract | Implementation | Test Evidence | P/V/E/I | Disposition |
+|---|---|---|---|---|---|---|---|
+| **M14** | `dsl-reference.md#task` (`if`) | MUST | Skip task preserving input when `if` is falsy; fault with Expression Error (400) without starting task when `if` errors. | `src/runtime/engine.rs` | `extra/if-skip`, `extra/guard-error-false`, `extra/guard-error-true`, `spec_parsing_and_flow::mutation_checks_*` | Y/Y/Y/n/a | **Verified** |
+| **M15** | `dsl-reference.md#set` | MUST | `set` produces a new value replacing `.` rather than merging with input. | `src/runtime/task_exec.rs` | `ctk/set.feature:7`, `extra/data` | Y/Y/Y/n/a | **Verified** |
+| **M16** | `dsl-reference.md#do`, `dsl-reference.md#flow-directive:1314-1327` | MUST | Execute `do` tasks sequentially; honor `continue`, `<sibling>`, `exit` (inner scope), and `end` (workflow termination); reject cross-scope targets. | `src/runtime/engine.rs`, `src/model/validate.rs` | `ctk/do.feature:7`, `ctk/flow.feature:6`, `34`, `extra/nested`, `extra/switchlocal` | Y/Y/Y/n/a | **Verified** |
+| **M17** | `dsl-reference.md#switch` | MUST | Evaluate cases in declaration order, execute first matching `when`, fall back to at most one default case, or continue if none matches. | `src/runtime/task_exec.rs`, `src/model/validate.rs` | `ctk/switch.feature:6`, `51`, `94`, `extra/switchlocal`, `spec_parsing_and_flow::mutation_checks_*` | Y/Y/Y/n/a | **Verified** |
+| **M18** | `dsl-reference.md#for` | MUST | Iterate `for.in` binding `each`/`at` (default `$item`/`$index`), check `for.while` before each iteration, restore loop vars on exit/fault, and propagate `then: end`. | `src/runtime/task_exec.rs` | `ctk/for.feature:9`, `extra/all-four`, `extra/stop-at-1..3`, `spec_parsing_and_flow::subworkflow_*` | Y/Y/Y/n/a | **Verified** |
+| **M19** | `dsl-reference.md#fork` (`compete: false`) | MUST | Run branches concurrently, return outputs in declared branch order independent of completion order, cancel siblings on fault, and propagate `then: end` without starting successors. | `src/runtime/task_exec.rs`, `src/runtime/trace.rs` | `spec_errors_clock_events::fork_*`, `runtime_flow_and_traces::fork_branch_*`, `structured_task_traces_*` | Y/Y/Y/n/a | **Verified** |
+| **M20** | `dsl-reference.md#fork` (`compete: true`) | MUST | Return first completing branch output, cancel losing branches before side effects, preserve started+cancelled trace of losing branches, and propagate `then: end`. | `src/runtime/task_exec.rs`, `src/runtime/trace.rs` | `ctk/branch.feature:7`, `runtime_flow_and_traces::competing_fork_*` | Y/Y/Y/n/a | **Verified** |
+| **M21** | `dsl-reference.md#emit` | MUST | Emit CloudEvents 1.0 envelopes onto the event bus and return the emitted event envelope. | `src/runtime/task_exec.rs`, `src/events/cloud_event.rs` | `ctk/emit.feature:7`, `spec_errors_clock_events::listen_*` | Y/Y/Y/n/a | **Verified** |
+| **M22** | `dsl-reference.md#listen`, `dsl-reference.md#correlation` | MUST | Consume `one`, `all`, and `any` (with `until` expression/event strategy excluding trigger event), filter/correlate (`from`/`expect`), read `data`/`envelope`/`raw`, execute `foreach` with restored iterator vars, `export.schema`, and `then: end`. | `src/runtime/listen_exec.rs`, `src/events/matcher.rs` | `spec_errors_clock_events::listen_*`, `runtime_flow_and_traces::listen_foreach_end_*` | Y/Y/Y/n/a | **Verified** |
+| **M23** | `dsl-reference.md#raise`, `dsl-reference.md#standard-error-types` | MUST | Raise inline or `use.errors` RFC 7807 errors with JSON Pointer `instance` across all 8 standard error URIs. | `src/error/workflow_error.rs`, `src/runtime/task_exec.rs` | `ctk/raise.feature:6`, `spec_errors_clock_events::try_catch_*` | Y/Y/Y/n/a | **Verified** |
+| **M24** | `dsl-reference.md#try`, `dsl-reference.md#retry` | MUST | Catch by `errors.with`/`when`/`exceptWhen`, bind `catch.as` (restoring even on fault), retry with `delay`/`backoff`/`jitter`/`limit`, re-raise if exhausted with empty `catch.do` and no `catch.then`, and propagate `then: end`. | `src/runtime/try_exec.rs` | `ctk/try.feature:10`, `54`, `spec_errors_clock_events::try_catch_*`, `retry_backoff_*`, `runtime_flow_and_traces::structured_task_traces_*` | Y/Y/Y/n/a | **Verified** |
+| **M25** | `dsl-reference.md#wait`, `dsl-reference.md#timeout`, `dsl-reference.md#duration` | MUST | Parse ISO 8601, inline, and expression durations; wait on `Clock`; enforce workflow & task `timeout` (inline or `use.timeouts`) raising Timeout Error (408); cancel in-flight waits cleanly on `ExecutionControl::cancel`. | `src/clock/duration.rs`, `src/runtime/engine.rs`, `src/runtime/task_exec.rs` | `spec_errors_clock_events::wait_and_timeout_*`, `grpc_interop::*`, `helpers_jq_and_scoping::all_four_scheduling_modes_*` | Y/Y/Y/n/a | **Verified** |
+
+### D. Mandatory Default Call Functions (`dsl-reference.md#call:319-326`)
+
+| ID | Source Anchor | Strength | Observable Contract | Implementation | Test Evidence | P/V/E/I | Disposition |
+|---|---|---|---|---|---|---|---|
+| **M26** | `dsl-reference.md#http-call` | MUST | Execute HTTP calls with RFC 6570 URI expansion, query encoding, headers, body serialization, `output: content \| response \| raw`, `redirect: false \| true`, and Communication Error mapping. | `src/runtime/call_exec.rs`, `src/transport/http_types.rs` | `ctk/call.feature:*`, `spec_protocols_processes::live_http_*`, `protocol_interop::openapi_v2_v30_v31_and_http_*` | Y/Y/Y/Y | **Verified** |
+| **M27** | `dsl-reference.md#openapi-call` | MUST | Fetch Swagger 2.0 and OpenAPI 3.0/3.1 JSON/YAML, resolve `operationId`, `$ref` parameters, server URL variables, path/query/header/body bindings, auth, `output`, and `redirect`. | `src/transport/openapi.rs`, `src/runtime/call_exec.rs` | `ctk/call.feature:67`, `109`, `139`, `168`, `spec_protocols_processes::live_http_*`, `protocol_interop::openapi_v2_v30_v31_and_http_*` | Y/Y/Y/Y | **Verified** |
+| **M28a** | `dsl-reference.md#asyncapi-call` (doc/server/op + plaintext `http`/`ws`) | MUST | Parse AsyncAPI 2.6 (`channel`) and 3.0 (`operation`), resolve `server`/`variables`/`protocol`, publish & subscribe with headers, `correlationId`, filtering, FIFO order, lifetime, and RFC 6455 WS `Close` teardown over live plaintext `http` and `ws`. | `src/transport/asyncapi_grpc.rs`, `src/transport/asyncapi_live.rs`, `src/runtime/listen_exec.rs` | `protocol_interop::asyncapi_live_websocket_and_http_brokers_ordering_filtering_correlation_and_teardown` | Y/Y/Y/Y | **Verified** |
+| **M28b** | `dsl-reference.md#asyncapi-call` (encrypted `https`/`wss`) | MUST | Encrypted `https` and `wss` AsyncAPI delivery over TLS (`reqwest` `rustls-tls`, `tokio-tungstenite` `rustls-tls-webpki-roots`). | `src/transport/asyncapi_live.rs` | Wired via `rustls`; no live TLS server peer in test suite | Y/Y/P/N | **Partial** |
+| **M29** | `dsl-reference.md#asyncapi-call:340` (17 external broker protocols) | MUST | Support `amqp`, `amqp1`, `anypointmq`, `googlepubsub`, `ibmmq`, `jms`, `kafka`, `mercure`, `mqtt`, `mqtt5`, `nats`, `pulsar`, `redis`, `sns`, `solace`, `sqs`, `stomp`. | `src/model/validate.rs`, `src/transport/asyncapi_live.rs` | `protocol_interop::asyncapi_live_*` (explicit `Configuration Error` when no host `AsyncApiBroker` is registered) | Y/Y/P/N | **Partial / Pluggable** |
+| **M30** | `dsl-reference.md#grpc-call` (unary plaintext HTTP/2 Protobuf) | MUST | Load `.proto` (HTTP/`file://` + relative imports + well-known types), compile descriptors (`protox`), encode/decode Protobuf3 wire messages (`prost-reflect`), send HTTP/2 POST `application/grpc` with `TE: trailers` & metadata, enforce `grpc-status` in HTTP/2 trailers/headers, percent-decode `grpc-message`, reject HTTP 200 without `grpc-status`, and propagate cancellation (`RST_STREAM`). | `src/transport/grpc.rs`, `src/transport/grpc_proto.rs`, `src/runtime/call_protocols.rs` | `grpc_interop::tonic_http2_protobuf_interop_*`, `http2_trailers_only_nonzero_*`, `runtime_flow_and_traces::transport_builder_with_http_does_not_overwrite_with_grpc` | Y/Y/Y/Y | **Verified** |
+| **M31** | `dsl-reference.md#grpc-call` (TLS `h2` & streaming RPCs) | MUST | Support TLS-secured gRPC endpoints and client/server/bidirectional streaming RPCs. | `src/transport/grpc.rs` | Streaming rejected explicitly with `Configuration Error`; TLS & streaming require a host `GrpcTransport` provider | Y/Y/N/N | **Partial / Pluggable** |
+| **M32** | `dsl-reference.md#a2a-call` | MUST | Discover `agentCard` or direct `server`, default `message.messageId` (UUID) & `message.role` (`user`), support all 11 A2A JSON-RPC methods, multi-line SSE streaming (`message/stream`, `tasks/resubscribe`), JSON-RPC `id` correlation, and `runtime` error mapping. | `src/transport/a2a.rs`, `src/model/validate.rs` | `protocol_interop::a2a_all_11_methods_multiline_sse_correlation_and_error_mapping`, `spec_protocols_processes::live_a2a_*` | Y/Y/Y/Y | **Verified** |
+
+### E. Processes (`run`), Functions, Authentication, Resources, and Lifecycle
+
+| ID | Source Anchor | Strength | Observable Contract | Implementation | Test Evidence | P/V/E/I | Disposition |
+|---|---|---|---|---|---|---|---|
+| **M33** | `dsl-reference.md#workflow-process` | MUST | Resolve child workflows by `namespace`/`name`/`version` (including `latest` semver), isolate child `$context` and child `then: end`, support `await: false`, and propagate outputs/faults. | `src/runtime/run_exec.rs`, `src/runtime/state.rs` | `extra/child-*`, `spec_parsing_and_flow::subworkflow_*`, `runtime_flow_and_traces::competing_fork_*` | Y/Y/Y/n/a | **Verified** |
+| **M34** | `dsl-reference.md#shell-process` | MUST | Execute `run.shell` with `command`, `arguments`, `environment`, `stdin`, `directory`, `return` (`stdout`/`stderr`/`code`/`all`/`none`), `await`, and `ShellGovernance`. | `src/process/runner.rs`, `src/runtime/run_exec.rs` | `spec_protocols_processes::run_shell_script_python_js_container_and_shell_governance` | Y/Y/Y/Y | **Verified** |
+| **M35** | `dsl-reference.md#script-process` | MUST | Execute `run.script` inline or external resource (`python3`, `node`) with `arguments`, `environment`, `stdin`, `return`, and `await`. | `src/process/runner.rs`, `src/runtime/run_exec.rs` | `spec_protocols_processes::run_shell_script_python_js_container_and_shell_governance` | Y/Y/Y/Y | **Verified** |
+| **M36a** | `dsl-reference.md#container-process` (parsing, validation & delegation) | MUST | Parse & validate `lifetime.cleanup` (`always`/`eventually`/`never`) + `after`, construct container spec (`image`, `command`, `ports`, `volumes`, `environment`, `name`), and delegate to `ProcessRunner`. | `src/process/runner.rs`, `src/runtime/run_exec.rs`, `src/model/validate.rs` | `spec_protocols_processes::run_shell_script_python_js_container_and_shell_governance` | Y/Y/Y/n/a | **Verified** |
+| **M36b** | `dsl-reference.md#container-process` (live container daemon lifecycle) | MUST | Execute real container start, I/O, exit-status capture, and `lifetime.cleanup` against a live container daemon (`docker`). | `src/process/runner.rs` | Requires a live Docker daemon (`/var/run/docker.sock`) | Y/Y/N/N | **Environment-Blocked** |
+| **M37** | `dsl-reference.md#use` (`functions`) | MUST | Define and invoke reusable `use.functions` with parameter binding. | `src/runtime/call_exec.rs` | `spec_protocols_processes::live_a2a_*` | Y/Y/Y/n/a | **Verified** |
+| **M38** | `dsl-reference.md#authentication` | MUST | Resolve Basic, Bearer, Digest, OAuth2 (`client_credentials`, etc.), and OpenID Connect discovery auth policies and expose `$authorization`. | `src/transport/auth.rs`, `src/runtime/context.rs` | `ctk/call.feature:109`, `spec_protocols_processes::live_http_*` | Y/Y/Y/Y | **Verified** |
+| **M39** | `dsl.md#external-resources`, `dsl-reference.md#external-resource` | MUST | Load external schemas, scripts, OpenAPI/AsyncAPI specs, `.proto` files, and catalogs via HTTP/HTTPS and `file://` endpoints with optional authentication. | `src/transport/http_types.rs`, `src/runtime/context.rs` | `spec_protocols_processes::live_http_*`, `grpc_interop::*` | Y/Y/Y/Y | **Verified** |
+| **M40** | `dsl.md#lifecycle-events:119-155`, `dsl-reference.md#lifecycle-events` | MUST | Emit required workflow & task CloudEvents 1.0 (`started`, `suspended`, `resumed`, `correlation-started`, `correlation-completed`, `cancelled`, `faulted`, `completed`, `created`, `retried`) and support **both** `org.open-workflow-specification.*` and deprecated `io.serverlessworkflow.*` throughout 1.x. | `src/events/cloud_event.rs`, `src/runtime/context.rs`, `src/runtime/trace.rs` | `spec_errors_clock_events::scheduling_*`, `runtime_flow_and_traces::structured_task_traces_*` | Y/Y/Y/n/a | **Verified** |
+| **M41** | `dsl.md#status-phases:95-112` | MUST | Track lifecycle status phases (`Pending`, `Running`, `Waiting`, `Suspended`, `Cancelled`, `Faulted`, `Completed`) with `ExecutionControl` `suspend`/`resume`/`cancel` (including immediate mid-task cancellation). | `src/runtime/state.rs`, `src/runtime/context.rs`, `src/runtime/engine.rs` | `spec_errors_clock_events::scheduling_*`, `helpers_jq_and_scoping::all_four_scheduling_modes_*` | Y/Y/Y/n/a | **Verified** |
+
+### F. Recommendations (`SHOULD`) & Optional / Conditional Capabilities (`MAY`)
+
+| ID | Source Anchor | Strength | Observable Contract | Implementation | Test Evidence | P/V/E/I | Disposition |
+|---|---|---|---|---|---|---|---|
+| **S01** | `dsl-reference.md#catalog`, `dsl.md#catalogs` | SHOULD | Resolve `<name>:<ver>@<catalog>` and `@default` catalog functions, including GitHub/GitLab raw URL rewriting. | `src/runtime/call_exec.rs`, `src/transport/asyncapi_grpc.rs` | `spec_protocols_processes::live_a2a_*` | Y/Y/Y/Y | **Verified** |
+| **S02** | `dsl-reference.md#extension`, `dsl.md#extensions` | SHOULD | Apply `use.extensions` (`extend`, `when`, `before`, `after`) without self-recursion; `before` `then: exit` short-circuits task; `then: end` terminates workflow. | `src/runtime/extensions.rs`, `src/runtime/engine.rs` | `spec_protocols_processes::live_a2a_*`, `runtime_flow_and_traces::competing_fork_*` | Y/Y/Y/n/a | **Verified** |
+| **S03a** | `dsl-reference.md#schedule:146`, `dsl.md#scheduling:198` | SHOULD | `schedule.every`: fixed-interval trigger independent of preceding run completion (overlapping slow runs; launch-order result preservation on out-of-order completion; zero interval rejected). | `src/runtime/scheduler.rs` | `helpers_jq_and_scoping::all_four_scheduling_modes_*` | Y/Y/Y/n/a | **Verified** |
+| **S03b** | `dsl-reference.md#schedule:148`, `dsl.md#scheduling:200` | SHOULD | `schedule.after`: fixed-delay starting at completion of previous run (no overlap; no trailing delay after final bounded run). | `src/runtime/scheduler.rs` | `helpers_jq_and_scoping::all_four_scheduling_modes_*` | Y/Y/Y/n/a | **Verified** |
+| **S03c** | `dsl-reference.md#schedule:147`, `dsl.md#scheduling:199` | SHOULD | `schedule.cron`: CRON calendar schedule triggering independently of slow run overlap. | `src/runtime/scheduler.rs`, `src/clock/duration.rs` | `helpers_jq_and_scoping::all_four_scheduling_modes_*`, `spec_errors_clock_events::scheduling_*` | Y/Y/Y/n/a | **Verified** |
+| **S03d** | `dsl-reference.md#schedule:149-150`, `dsl.md#scheduling:201-221` | SHOULD | `schedule.on`: event-driven triggering (`one`/`any`/`all`, `read: data\|envelope\|raw`, rejecting `read` without `on`, concurrent triggered runs). | `src/runtime/scheduler.rs`, `src/model/validate.rs` | `helpers_jq_and_scoping::all_four_scheduling_modes_*`, `spec_errors_clock_events::scheduling_*`, `spec_parsing_and_flow::validation_*` | Y/Y/Y/n/a | **Verified** |
+| **O01** | `dsl-reference.md#mcp-call` (conditional binding) | MAY | Perform `initialize` + `notifications/initialized`, carry `Mcp-Session-Id`, support all 7 MCP methods over Streamable HTTP (JSON & SSE) and STDIO subprocesses with timeout teardown, and raise `runtime` error on failure. | `src/transport/mcp.rs`, `src/runtime/call_protocols.rs` | `protocol_interop::mcp_all_7_methods_*`, `spec_protocols_processes::live_a2a_*` | Y/Y/Y/Y | **Verified** |
+| **O02** | `dsl.md#lifecycle-events:136,153` | MAY | Optionally emit `workflow.status-changed.v1` and `task.status-changed.v1` when enabled (`with_status_changed_events(true)`). | `src/runtime/context.rs` | `spec_errors_clock_events::scheduling_*` | Y/Y/Y/n/a | **Verified** |
+| **O03** | `dsl.md#runtime-expressions:382` | MAY | Alternative expression languages beyond `jq`: disclosed via `WorkflowEngine::capabilities()` (`["jq"]`) and rejected explicitly when declared. | `src/runtime/capabilities.rs`, `src/model/validate.rs`, `src/runtime/engine.rs` | `runtime_flow_and_traces::unrecognized_evaluate_language_*`, `helpers_export_and_parity::*` | Y/Y/Y/n/a | **Verified** |
+
+*(Host scheduling policies — `MissedTickPolicy::{Burst, Skip}`, `SchedulerControl` cancellation propagating to all active runs, `max_runs` bounded execution, and launch-order sorting in `run_scheduled_detailed` — are host-level controls in `src/runtime/scheduler.rs`, kept distinct from the Open Workflow 1.1.0 DSL contract.)*
+
+---
+
+## 3. Recorded Upstream Specification Contradiction
+
+### M13 · `$secrets` Expression Availability (`conformance/upstream/dsl.md:412` vs `470-476`)
+
+- **Statement A (`conformance/upstream/dsl.md:412`, `#### Runtime expression arguments`):** *"A key/value map of the workflow secrets. To avoid unintentional bleeding, secrets can only be used in the `input.from` runtime expression."*
+- **Statement B (`conformance/upstream/dsl.md:470-476`, argument availability table):** Marks `$secrets` with `✔` across **all 7** runtime expression sites (`Workflow input.from`, `Task if`, `Task input.from`, `Task definition`, `Task output.as`, `Task export.as`, `Workflow output.as`). `conformance/upstream/dsl-reference.md` likewise references `$secrets` inside task definitions and authentication blocks.
+- **Minimal reproducer:**
+  ```yaml
+  document: { dsl: '1.1.0', namespace: demo, name: secrets-scope, version: '1.0.0' }
+  use:
+    secrets: [api_token]
+  do:
+    - callApi:
+        call: http
+        with:
+          method: get
+          endpoint: https://example.test/items
+          headers:
+            Authorization: "Bearer ${ $secrets.api_token }"
+  ```
+- **Chosen interpretation & consequences:** The runtime follows the line 470–476 availability table so authentication policies and task definitions can reference declared secrets, while strictly enforcing `use.secrets` declaration and host provisioning (raising standard Authorization Error 403 on any undeclared or missing secret). Workflows relying on line 412's prose restriction to block `$secrets` in task definitions, `output.as`, or `export.as` will not be rejected by this runtime; authors should avoid projecting `$secrets` into workflow outputs. This clause remains counted as **Disputed (1)** in Section 1.

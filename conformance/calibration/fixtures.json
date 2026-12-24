@@ -1,0 +1,132 @@
+[
+  {
+    "method": "GET",
+    "uri": "https://petstore.swagger.io/v2/swagger.json",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "swagger": "2.0",
+      "info": {
+        "title": "Calibration store",
+        "version": "1.0.0"
+      },
+      "host": "petstore.swagger.io",
+      "basePath": "/v2",
+      "schemes": [
+        "https"
+      ],
+      "produces": [
+        "application/json"
+      ],
+      "paths": {
+        "/pet/findByStatus": {
+          "get": {
+            "operationId": "findPetsByStatus",
+            "parameters": [
+              {
+                "name": "status",
+                "in": "query",
+                "type": "string",
+                "required": true
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "OK"
+              }
+            }
+          }
+        },
+        "/pet/{petId}": {
+          "get": {
+            "operationId": "getPetById",
+            "parameters": [
+              {
+                "name": "petId",
+                "in": "path",
+                "type": "integer",
+                "required": true
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "OK"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "uri": "https://petstore.swagger.io/v2/pet/1",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Birch",
+      "status": "available"
+    }
+  },
+  {
+    "method": "GET",
+    "uri": "https://petstore.swagger.io/v2/pet/2",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 2,
+      "name": "Elm",
+      "status": "available"
+    }
+  },
+  {
+    "method": "GET",
+    "uri": "https://petstore.swagger.io/v2/pet/findByStatus?status=available",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "id": 1,
+        "name": "Birch",
+        "status": "available"
+      },
+      {
+        "id": 2,
+        "name": "Elm",
+        "status": "available"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "uri": "https://petstore.swagger.io/v2/pet/getPetByName/Milou",
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "message": "missing"
+    }
+  },
+  {
+    "method": "GET",
+    "uri": "https://httpbin.org/basic-auth/serverless-workflow/conformance-test",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "authenticated": true
+    },
+    "require_basic_from_input": true
+  }
+]

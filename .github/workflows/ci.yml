@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Minimal engine profile
+        run: |
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          cargo test --locked --no-default-features
+      - name: Helpers profile (no network or process dependencies)
+        run: |
+          cargo clippy --locked --no-default-features --features helpers --all-targets -- -D warnings
+          cargo test --locked --no-default-features --features helpers
+      - name: Protocol and process feature combinations
+        run: |
+          cargo clippy --locked --no-default-features --features http --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features openapi --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features grpc --all-targets -- -D warnings
+          cargo test --locked --no-default-features --features grpc
+          cargo clippy --locked --no-default-features --features asyncapi --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features mcp --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features a2a --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features process --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features helpers,http --all-targets -- -D warnings
+      - name: Default and all-features build, tests and conformance calibration
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-features --all-targets -- -D warnings
+          cargo test --locked --all-features
+          cargo build --locked --all-features --example open-workflow-adapter
+          python3 -B conformance/selfcheck.py
+          python3 conformance/verify.py --full -- target/debug/examples/open-workflow-adapter

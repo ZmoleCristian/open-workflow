@@ -1,0 +1,632 @@
+[
+  {
+    "id": "ctk/branch.feature:7",
+    "title": "Fork Task With Competing Concurrent Sub Tasks",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {},
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: fork\n  version: '1.0.0'\ndo:\n  - branchWithCompete:\n      fork:\n        compete: true\n        branches:\n          - setRed:\n              set:\n                colors: ${ .colors + [\"red\"] }\n          - setGreen:\n              set:\n                colors: ${ .colors + [\"green\"] }\n          - setBlue:\n              set:\n                colors: ${ .colors + [\"blue\"] }"
+    },
+    "expect": {
+      "status": "completed",
+      "lengths": {
+        "colors": 1
+      }
+    }
+  },
+  {
+    "id": "ctk/call.feature:10",
+    "title": "Call HTTP With Content Output",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "status": "available"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: http-call-with-content-output\n  version: '1.0.0'\ndo:\n  - findPet:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://petstore.swagger.io/v2/pet/findByStatus?status={status}\n      output:\n        as: .[0]"
+    },
+    "expect": {
+      "status": "completed",
+      "fields": [
+        "id",
+        "name",
+        "status"
+      ]
+    }
+  },
+  {
+    "id": "ctk/call.feature:39",
+    "title": "Call HTTP With Response Output",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petId": 1
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: http-call-with-response-output\n  version: '1.0.0'\ndo:\n  - getPet:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://petstore.swagger.io/v2/pet/{petId}\n        output: response"
+    },
+    "expect": {
+      "status": "completed",
+      "fields": [
+        "request",
+        "request.method",
+        "request.uri",
+        "request.headers",
+        "headers",
+        "statusCode",
+        "content",
+        "content.id",
+        "content.name",
+        "content.status"
+      ]
+    }
+  },
+  {
+    "id": "ctk/call.feature:67",
+    "title": "Call HTTP With Response Output And Output Filtering",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petId": 1
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: http-call-response-filtering\n  version: '1.0.0'\ndo:\n  - getPet:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://petstore.swagger.io/v2/pet/{petId}\n        output: response\n      output:\n        as:\n          pet: ${ .content }\n          headers: ${ .headers }\n          hasHeaders: ${ (.headers | length) > 0 }\n          statusCode: ${ .statusCode }"
+    },
+    "expect": {
+      "status": "completed",
+      "fields": [
+        "pet",
+        "headers",
+        "hasHeaders",
+        "statusCode",
+        "pet.id",
+        "pet.name",
+        "pet.status"
+      ],
+      "values": {
+        "statusCode": 200,
+        "hasHeaders": true
+      }
+    }
+  },
+  {
+    "id": "ctk/call.feature:109",
+    "title": "Call HTTP Using Basic Authentication",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "username": "serverless-workflow",
+        "password": "conformance-test"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: http-call-with-basic-auth\n  version: '1.0.0'\ndo:\n  - login:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://httpbin.org/basic-auth/{username}/{password}\n          authentication:\n            basic:\n              username: ${ .username }\n              password: ${ .password }"
+    },
+    "expect": {
+      "status": "completed"
+    }
+  },
+  {
+    "id": "ctk/call.feature:139",
+    "title": "Call OpenAPI With Content Output",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "status": "available"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: openapi-call-with-content-output\n  version: '1.0.0'\ndo:\n  - findPet:\n      call: openapi\n      with:\n        document:\n          endpoint: \"https://petstore.swagger.io/v2/swagger.json\"\n        operationId: findPetsByStatus\n        parameters:\n          status: ${ .status }\n      output:\n        as: . | length"
+    },
+    "expect": {
+      "status": "completed"
+    }
+  },
+  {
+    "id": "ctk/call.feature:168",
+    "title": "Call OpenAPI With Response Output",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petId": 1
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: openapi-call-with-response-output\n  version: '1.0.0'\ndo:\n  - getPet:\n      call: openapi\n      with:\n        document:\n          endpoint: \"https://petstore.swagger.io/v2/swagger.json\"\n        operationId: getPetById\n        parameters:\n          petId: ${ .petId }\n        output: response"
+    },
+    "expect": {
+      "status": "completed",
+      "fields": [
+        "request",
+        "request.method",
+        "request.uri",
+        "request.headers",
+        "headers",
+        "statusCode",
+        "content",
+        "content.id",
+        "content.name",
+        "content.status"
+      ]
+    }
+  },
+  {
+    "id": "ctk/data-flow.feature:7",
+    "title": "Input Filtering",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "user": {
+          "claims": {
+            "subject": "6AsnRgGEB0q2O7ux9JXFAw"
+          }
+        }
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: output-filtering\n  version: '1.0.0'\ndo:\n  - setPlayerId:\n      input:\n        from: .user.claims.subject #filters the input of the task, using only the user's subject\n      set:\n        playerId: ${ . }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "playerId": "6AsnRgGEB0q2O7ux9JXFAw"
+      }
+    }
+  },
+  {
+    "id": "ctk/data-flow.feature:35",
+    "title": "Output Filtering",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petId": 1
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: output-filtering\n  version: '1.0.0'\ndo:\n  - getPet:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://petstore.swagger.io/v2/pet/{petId} #simple interpolation, only possible with top level variables\n      output:\n        as: .id #filters the output of the http call, using only the id of the returned object"
+    },
+    "expect": {
+      "status": "completed",
+      "output": 1
+    }
+  },
+  {
+    "id": "ctk/data-flow.feature:64",
+    "title": "Use Non-object Output",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petId": 1
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: non-object-output\n  version: '1.0.0'\ndo:\n  - getPetById1:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://petstore.swagger.io/v2/pet/{petId} #simple interpolation, only possible with top level variables\n      output:\n        as: .id\n  - getPetById2:\n      call: http\n      with:\n        method: get\n        endpoint:\n          uri: https://petstore.swagger.io/v2/pet/2\n      output:\n        as: '{ ids: [ $input, .id ] }'"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "ids": [
+          1,
+          2
+        ]
+      }
+    }
+  },
+  {
+    "id": "ctk/do.feature:7",
+    "title": "Task With Sequential Sub Tasks",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {},
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: do\n  version: '1.0.0'\ndo:\n  - compositeExample:\n      do:\n        - setRed:\n            set:\n              colors: ${ .colors + [\"red\"] }\n        - setGreen:\n            set:\n              colors: ${ .colors + [\"green\"] }\n        - setBlue:\n            set:\n              colors: ${ .colors + [\"blue\"] }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "colors": [
+          "red",
+          "green",
+          "blue"
+        ]
+      }
+    }
+  },
+  {
+    "id": "ctk/emit.feature:7",
+    "title": "Emit Task",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "user": {
+          "firstName": "John",
+          "lastName": "Doe"
+        }
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: emit\n  version: '1.0.0'\ndo:\n  - emitEvent:\n      emit:\n        event:\n          with:\n            source: https://fake-source.com\n            type: com.fake-source.user.greeted.v1\n            data:\n              greetings: ${ \"Hello \\(.user.firstName) \\(.user.lastName)!\" }"
+    },
+    "expect": {
+      "status": "completed",
+      "fields": [
+        "id",
+        "specversion",
+        "time",
+        "source",
+        "type",
+        "data"
+      ],
+      "values": {
+        "source": "https://fake-source.com",
+        "type": "com.fake-source.user.greeted.v1",
+        "data": {
+          "greetings": "Hello John Doe!"
+        }
+      }
+    }
+  },
+  {
+    "id": "ctk/expression.feature:7",
+    "title": "Expression emitting a single value is returned as-is",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "numbers": [
+          1,
+          2,
+          3
+        ]
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: expression-single-value\n  version: '1.0.0'\ndo:\n  - pickFirst:\n      set:\n        result: ${ .numbers[0] }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "result": 1
+      }
+    }
+  },
+  {
+    "id": "ctk/expression.feature:31",
+    "title": "Expression emitting multiple values is collected into an array",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "numbers": [
+          1,
+          2,
+          3
+        ]
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: expression-multiple-values\n  version: '1.0.0'\ndo:\n  - collectAll:\n      set:\n        result: ${ .numbers[] }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "result": [
+          1,
+          2,
+          3
+        ]
+      }
+    }
+  },
+  {
+    "id": "ctk/expression.feature:55",
+    "title": "Expression emitting no value yields null",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "numbers": [
+          1,
+          2,
+          3
+        ]
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: expression-no-value\n  version: '1.0.0'\ndo:\n  - emitNothing:\n      set:\n        result: ${ empty }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "result": null
+      }
+    }
+  },
+  {
+    "id": "ctk/expression.feature:79",
+    "title": "Expression emitting null yields null",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "numbers": [
+          1,
+          2,
+          3
+        ]
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: expression-null-value\n  version: '1.0.0'\ndo:\n  - emitNull:\n      set:\n        result: ${ null }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "result": null
+      }
+    }
+  },
+  {
+    "id": "ctk/expression.feature:104",
+    "title": "Expression raising an error after emitting a value fails evaluation",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "numbers": [
+          1,
+          2,
+          3
+        ]
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: expression-error-after-value\n  version: '1.0.0'\ndo:\n  - emitThenFail:\n      set:\n        value: ok\n      output:\n        as: '1, error(\"boom\")'"
+    },
+    "expect": {
+      "status": "faulted",
+      "error": {
+        "type": "https://open-workflow-specification.org/spec/1.0.0/errors/expression",
+        "status": 400
+      }
+    }
+  },
+  {
+    "id": "ctk/flow.feature:6",
+    "title": "Implicit Sequence Flow",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {},
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: implicit-sequence\n  version: '1.0.0'\ndo:\n  - setRed:\n      set:\n        colors: '${ .colors + [ \"red\" ] }'\n  - setGreen:\n      set:\n        colors: '${ .colors + [ \"green\" ] }'\n  - setBlue:\n      set:\n        colors: '${ .colors + [ \"blue\" ] }'"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "colors": [
+          "red",
+          "green",
+          "blue"
+        ]
+      },
+      "first": "setRed",
+      "after": [
+        [
+          "setGreen",
+          "setRed"
+        ],
+        [
+          "setBlue",
+          "setGreen"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "ctk/flow.feature:34",
+    "title": "Explicit Sequence Flow",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {},
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: explicit-sequence\n  version: '1.0.0'\ndo:\n  - setRed:\n      set:\n        colors: '${ .colors + [ \"red\" ] }'\n      then: setGreen\n  - setBlue:\n      set:\n        colors: '${ .colors + [ \"blue\" ] }'\n      then: end\n  - setGreen:\n      set:\n        colors: '${ .colors + [ \"green\" ] }'\n      then: setBlue"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "colors": [
+          "red",
+          "green",
+          "blue"
+        ]
+      },
+      "first": "setRed",
+      "after": [
+        [
+          "setGreen",
+          "setRed"
+        ],
+        [
+          "setBlue",
+          "setGreen"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "ctk/for.feature:9",
+    "title": "For Task",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "colors": [
+          "red",
+          "green",
+          "blue"
+        ]
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: for\n  version: '1.0.0'\ndo:\n  - loopColors:\n      for:\n        each: color\n        in: '.colors'\n      do:\n        - markProcessed:\n            set:\n              processed: '${ { colors: (.processed.colors + [ $color ]), indexes: (.processed.indexes + [ $index ])} }'"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "processed": {
+          "colors": [
+            "red",
+            "green",
+            "blue"
+          ],
+          "indexes": [
+            0,
+            1,
+            2
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "ctk/raise.feature:6",
+    "title": "Raise task with inline error",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {},
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: raise-custom-error\n  version: '1.0.0'\ndo:\n  - raiseError:\n      raise:\n        error:\n          status: 400\n          type: https://open-workflow-specification.org/errors/types/compliance\n          title: Compliance Error"
+    },
+    "expect": {
+      "status": "faulted",
+      "error": {
+        "status": 400,
+        "type": "https://open-workflow-specification.org/errors/types/compliance",
+        "title": "Compliance Error",
+        "instance": "/do/0/raiseError"
+      }
+    }
+  },
+  {
+    "id": "ctk/set.feature:7",
+    "title": "Set Task",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "configuration": {
+          "size": {
+            "width": 6,
+            "height": 6
+          },
+          "fill": {
+            "red": 69,
+            "green": 69,
+            "blue": 69
+          }
+        }
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: set\n  version: '1.0.0'\ndo:\n  - setShape:\n      set:\n        shape: circle\n        size: ${ .configuration.size }\n        fill: ${ .configuration.fill }"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "shape": "circle",
+        "size": {
+          "width": 6,
+          "height": 6
+        },
+        "fill": {
+          "red": 69,
+          "green": 69,
+          "blue": 69
+        }
+      }
+    }
+  },
+  {
+    "id": "ctk/switch.feature:6",
+    "title": "Switch task with matching case",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "color": "red"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: switch-match\n  version: '1.0.0'\ndo:\n  - switchColor:\n      switch:\n        - red:\n            when: '.color == \"red\"'\n            then: setRed\n        - green:\n            when: '.color == \"green\"'\n            then: setGreen\n        - blue:\n            when: '.color == \"blue\"'\n            then: setBlue\n  - setRed:\n      set:\n        colors: '${ .colors + [ \"red\" ] }'\n      then: end\n  - setGreen:\n      set:\n        colors: '${ .colors + [ \"green\" ] }'\n      then: end\n  - setBlue:\n      set:\n        colors: '${ .colors + [ \"blue\" ] }'\n      then: end"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "colors": [
+          "red"
+        ]
+      },
+      "first": "switchColor",
+      "last": "setRed"
+    }
+  },
+  {
+    "id": "ctk/switch.feature:51",
+    "title": "Switch task with implicit default case",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "color": "yellow"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: switch-default-implicit\n  version: '1.0.0'\ndo:\n  - switchColor:\n      switch:\n        - red:\n            when: '.color == \"red\"'\n            then: setRed\n        - green:\n            when: '.color == \"green\"'\n            then: setGreen\n        - blue:\n            when: '.color == \"blue\"'\n            then: setBlue\n      then: end\n  - setRed:\n      set:\n        colors: '${ .colors + [ \"red\" ] }'\n  - setGreen:\n      set:\n        colors: '${ .colors + [ \"green\" ] }'\n  - setBlue:\n      set:\n        colors: '${ .colors + [ \"blue\" ] }'"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "color": "yellow"
+      },
+      "first": "switchColor",
+      "last": "switchColor"
+    }
+  },
+  {
+    "id": "ctk/switch.feature:94",
+    "title": "Switch task with explicit default case",
+    "transport": false,
+    "request": {
+      "children": [],
+      "input": {
+        "color": "yellow"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: switch-default-implicit\n  version: '1.0.0'\ndo:\n  - switchColor:\n      switch:\n        - red:\n            when: '.color == \"red\"'\n            then: setRed\n        - green:\n            when: '.color == \"green\"'\n            then: setGreen\n        - blue:\n            when: '.color == \"blue\"'\n            then: setBlue\n        - anyOtherColor:\n            then: setCustomColor\n  - setRed:\n      set:\n        colors: '${ .colors + [ \"red\" ] }'\n  - setGreen:\n      set:\n        colors: '${ .colors + [ \"green\" ] }'\n  - setBlue:\n      set:\n        colors: '${ .colors + [ \"blue\" ] }'\n  - setCustomColor:\n      set:\n        colors: '${ .colors + [ $input.color ] }'"
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "colors": [
+          "yellow"
+        ]
+      },
+      "first": "switchColor",
+      "last": "setCustomColor"
+    }
+  },
+  {
+    "id": "ctk/try.feature:10",
+    "title": "Try Handle Caught Error",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petName": "Milou"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: try-catch-404\n  version: '1.0.0'\ndo:\n  - tryGetPet:\n      try:\n        - getPet:\n            call: http\n            with:\n              method: get\n              endpoint:\n                uri: https://petstore.swagger.io/v2/pet/getPetByName/{petName}\n      catch:\n        errors:\n          with:\n            type: https://open-workflow-specification.org/spec/1.0.0/errors/communication\n            status: 404\n        as: err\n        do:\n          - setError:\n              set:\n                error: ${ $err }"
+    },
+    "expect": {
+      "status": "completed",
+      "fields": [
+        "error",
+        "error.type",
+        "error.status",
+        "error.title"
+      ],
+      "values": {
+        "error.instance": "/do/0/tryGetPet/try/0/getPet"
+      }
+    }
+  },
+  {
+    "id": "ctk/try.feature:54",
+    "title": "Try Raise Uncaught Error",
+    "transport": true,
+    "request": {
+      "children": [],
+      "input": {
+        "petName": "Milou"
+      },
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: default\n  name: try-catch-503\n  version: '1.0.0'\ndo:\n  - tryGetPet:\n      try:\n        - getPet:\n            call: http\n            with:\n              method: get\n              endpoint:\n                uri: https://petstore.swagger.io/v2/pet/getPetByName/{petName}\n      catch:\n        errors:\n          with:\n            type: https://open-workflow-specification.org/spec/1.0.0/errors/communication\n            status: 503\n        as: err\n        do:\n          - setError:\n              set:\n                error: ${ $err }"
+    },
+    "expect": {
+      "status": "faulted"
+    }
+  }
+]

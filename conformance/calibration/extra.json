@@ -1,0 +1,331 @@
+[
+  {
+    "id": "extra/all-four",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: all-four\n  version: '1.0.0'\ndo:\n  - scan:\n      for:\n        each: item\n        in: '.items'\n      do:\n        - advance:\n            set:\n              count: '${ .count + 1 }'\n",
+      "input": {
+        "items": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "count": 0
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "count": 4
+      }
+    }
+  },
+  {
+    "id": "extra/stop-at-2",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: stop-at-2\n  version: '1.0.0'\ndo:\n  - scan:\n      for:\n        each: item\n        in: '.items'\n      while: '${ .count < 2 }'\n      do:\n        - advance:\n            set:\n              count: '${ .count + 1 }'\n",
+      "input": {
+        "items": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "count": 0
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "count": 2
+      }
+    }
+  },
+  {
+    "id": "extra/switchlocal",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: switchlocal\n  version: '1.0.0'\ndo:\n  - branch:\n      switch:\n        - ok:\n            when: '.state == \"ready\"'\n            then: ready\n        - other:\n            then: empty\n  - ready:\n      set:\n        found: true\n      then: end\n  - empty:\n      set:\n        found: false\n",
+      "input": {
+        "state": "empty"
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "found": false
+      }
+    }
+  },
+  {
+    "id": "extra/nested",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: nested\n  version: '1.0.0'\ndo:\n  - block:\n      do:\n        - branch:\n            switch:\n              - ok:\n                  when: '.state == \"ready\"'\n                  then: ready\n              - other:\n                  then: empty\n        - ready:\n            set:\n              found: true\n            then: exit\n        - empty:\n            set:\n              found: false\n  - collect:\n      set:\n        result: '${ .found }'\n",
+      "input": {
+        "state": "ready"
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "result": true
+      }
+    }
+  },
+  {
+    "id": "extra/schema-input-ok",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: schema-input-ok\n  version: '1.0.0'\ninput:\n  schema:\n    format: json\n    document:\n      type: object\n      required: [ count ]\n      properties:\n        count:\n          type: integer\ndo:\n  - sample:\n      set:\n        count: 7\n",
+      "input": {
+        "count": 7
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "count": 7
+      }
+    }
+  },
+  {
+    "id": "extra/schema-input-bad",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: schema-input-bad\n  version: '1.0.0'\ninput:\n  schema:\n    format: json\n    document:\n      type: object\n      required: [ count ]\n      properties:\n        count:\n          type: integer\ndo:\n  - sample:\n      set:\n        count: 7\n",
+      "input": {
+        "count": "invalid"
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "faulted",
+      "error": {
+        "type": "https://open-workflow-specification.org/spec/1.0.0/errors/validation",
+        "status": 400
+      }
+    }
+  },
+  {
+    "id": "extra/schema-output-ok",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: schema-output-ok\n  version: '1.0.0'\noutput:\n  schema:\n    format: json\n    document:\n      type: object\n      required: [ count ]\n      properties:\n        count:\n          type: integer\ndo:\n  - sample:\n      set:\n        count: 7\n",
+      "input": {
+        "count": 7
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "count": 7
+      }
+    }
+  },
+  {
+    "id": "extra/schema-output-bad",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: schema-output-bad\n  version: '1.0.0'\noutput:\n  schema:\n    format: json\n    document:\n      type: object\n      required: [ count ]\n      properties:\n        count:\n          type: integer\ndo:\n  - sample:\n      set:\n        count: invalid\n",
+      "input": {
+        "count": 7
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "faulted",
+      "error": {
+        "type": "https://open-workflow-specification.org/spec/1.0.0/errors/validation",
+        "status": 400
+      }
+    }
+  },
+  {
+    "id": "extra/if-skip",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: if-skip\n  version: '1.0.0'\ndo:\n  - initialize:\n      set:\n        result: true\n  - skip:\n      if: '${ false }'\n      set:\n        result: false\n",
+      "input": {},
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "result": true
+      },
+      "never": [
+        "skip"
+      ],
+      "first": "initialize"
+    }
+  },
+  {
+    "id": "extra/data",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: data\n  version: '1.0.0'\ndo:\n  - snapshot:\n      set:\n        kind: available\n        rows:\n          - id: 5\n            text: foo\n      export:\n        as: '${ . }'\n  - consume:\n      set:\n        found: '${ $context.kind == \"available\" }'\n        count: '${ $context.rows | length }'\n",
+      "input": {},
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "found": true,
+        "count": 1
+      }
+    }
+  },
+  {
+    "id": "extra/guard-error-false",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: guard-error-false\n  version: '1.0.0'\ndo:\n  - guarded:\n      if: '${ .enabled }'\n      raise:\n        error:\n          status: 400\n          type: https://example.org/local-error\n          title: LocalMarker\n  - reached:\n      set:\n        ok: true\n",
+      "input": {
+        "enabled": false
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "ok": true
+      },
+      "never": [
+        "guarded"
+      ],
+      "first": "reached"
+    }
+  },
+  {
+    "id": "extra/guard-error-true",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: guard-error-true\n  version: '1.0.0'\ndo:\n  - guarded:\n      if: '${ .enabled }'\n      raise:\n        error:\n          status: 400\n          type: https://example.org/local-error\n          title: LocalMarker\n  - reached:\n      set:\n        ok: true\n",
+      "input": {
+        "enabled": true
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "faulted",
+      "error": {
+        "status": 400,
+        "title": "LocalMarker",
+        "type": "https://example.org/local-error"
+      }
+    }
+  },
+  {
+    "id": "extra/stop-at-1",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: stop-at-1\n  version: '1.0.0'\ndo:\n  - scan:\n      for:\n        each: item\n        in: '.items'\n      while: '${ .count < 1 }'\n      do:\n        - advance:\n            set:\n              count: '${ .count + 1 }'\n",
+      "input": {
+        "items": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "count": 0
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "count": 1
+      }
+    }
+  },
+  {
+    "id": "extra/stop-at-3",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: stop-at-3\n  version: '1.0.0'\ndo:\n  - scan:\n      for:\n        each: item\n        in: '.items'\n      while: '${ .count < 3 }'\n      do:\n        - advance:\n            set:\n              count: '${ .count + 1 }'\n",
+      "input": {
+        "items": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "count": 0
+      },
+      "children": []
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "count": 3
+      }
+    }
+  },
+  {
+    "id": "extra/child-ready",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: child-ready\n  version: '1.0.0'\ndo:\n  - inspect:\n      run:\n        workflow:\n          namespace: local\n          name: inspect-ui\n          version: '1.0.0'\n          input:\n            state: '${ .state }'\n  - route:\n      switch:\n        - usable:\n            when: '.seen == \"ready\"'\n            then: usable\n        - fallthrough:\n            then: missing\n  - usable:\n      set:\n        found: true\n      then: end\n  - missing:\n      set:\n        found: false\n",
+      "input": {
+        "state": "ready"
+      },
+      "children": [
+        "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: inspect-ui\n  version: '1.0.0'\ndo:\n  - observe:\n      set:\n        seen: '${ .state }'\n"
+      ]
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "found": true
+      }
+    }
+  },
+  {
+    "id": "extra/child-empty",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: child-empty\n  version: '1.0.0'\ndo:\n  - inspect:\n      run:\n        workflow:\n          namespace: local\n          name: inspect-ui\n          version: '1.0.0'\n          input:\n            state: '${ .state }'\n  - route:\n      switch:\n        - usable:\n            when: '.seen == \"ready\"'\n            then: usable\n        - fallthrough:\n            then: missing\n  - usable:\n      set:\n        found: true\n      then: end\n  - missing:\n      set:\n        found: false\n",
+      "input": {
+        "state": "empty"
+      },
+      "children": [
+        "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: inspect-ui\n  version: '1.0.0'\ndo:\n  - observe:\n      set:\n        seen: '${ .state }'\n"
+      ]
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "found": false
+      }
+    }
+  },
+  {
+    "id": "extra/child-output-ready",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: child-output-ready\n  version: '1.0.0'\ndo:\n  - inspect:\n      run:\n        workflow:\n          namespace: local\n          name: inspect-ui\n          version: '1.0.0'\n          input:\n            state: '${ .state }'\n  - collected:\n      set:\n        check: '${ .seen }'\n",
+      "input": {
+        "state": "ready"
+      },
+      "children": [
+        "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: inspect-ui\n  version: '1.0.0'\ndo:\n  - observe:\n      set:\n        seen: '${ .state }'\n"
+      ]
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "check": "ready"
+      }
+    }
+  },
+  {
+    "id": "extra/child-output-empty",
+    "request": {
+      "definition": "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: child-output-empty\n  version: '1.0.0'\ndo:\n  - inspect:\n      run:\n        workflow:\n          namespace: local\n          name: inspect-ui\n          version: '1.0.0'\n          input:\n            state: '${ .state }'\n  - collected:\n      set:\n        check: '${ .seen }'\n",
+      "input": {
+        "state": "empty"
+      },
+      "children": [
+        "document:\n  dsl: '1.1.0'\n  namespace: local\n  name: inspect-ui\n  version: '1.0.0'\ndo:\n  - observe:\n      set:\n        seen: '${ .state }'\n"
+      ]
+    },
+    "expect": {
+      "status": "completed",
+      "output": {
+        "check": "empty"
+      }
+    }
+  }
+]
