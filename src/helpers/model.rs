@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Procedure {
     pub document: Document,
     pub source_path: Option<PathBuf>,
@@ -64,13 +65,16 @@ pub struct ProcedureStep {
     pub requires_inputs: Vec<String>,
     #[serde(default)]
     pub postcondition: Option<String>,
+    /// On a failed observation, suspend at this step for explicit resume.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checkpoint_on_error: bool,
     #[serde(flatten)]
     pub kind: StepKind,
 }
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StepKind {
     CallNative {
         task: String,
@@ -105,6 +109,10 @@ pub enum StepKind {
         #[serde(default)]
         poll_interval_ms: Option<u64>,
         #[serde(default)]
+        initial_delay_ms: u64,
+        #[serde(default)]
+        stable_for_ms: u64,
+        #[serde(default)]
         fallback: Option<Value>,
     },
     While {
@@ -130,8 +138,8 @@ pub enum StepKind {
         collect_as: Option<String>,
         body: Vec<ProcedureStep>,
     },
-    Break,
-    Continue,
+    Break {},
+    Continue {},
     Handoff {
         payload: Value,
     },
@@ -142,7 +150,7 @@ pub enum StepKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "source", rename_all = "snake_case")]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MatchDiscriminant {
     Expression {
         expr: String,
@@ -159,12 +167,14 @@ pub enum MatchDiscriminant {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MatchBranch {
     pub when_variant: String,
     pub steps: Vec<ProcedureStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WaitAlternative {
     pub name: String,
     pub observer: String,
@@ -172,9 +182,13 @@ pub struct WaitAlternative {
     pub with: Value,
     #[serde(default)]
     pub event_type: Option<String>,
+    /// Overrides the step stability window, including zero for an immediate match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stable_for_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RetrySpec {
     pub max_attempts: u64,
     pub delay_ms: u64,
@@ -194,6 +208,59 @@ fn validate_step_labels(
     seen: &mut HashSet<String>,
 ) -> Result<(), RuntimeError> {
     for step in steps {
+        if step.checkpoint_on_error
+            && !matches!(
+                step.kind,
+                StepKind::WaitAny { .. } | StepKind::CallNative { .. }
+            )
+        {
+            return Err(RuntimeError::Validation {
+                message: "checkpoint_on_error requires wait_any or an observation task".into(),
+            });
+        }
+        if let StepKind::WaitAny {
+            alternatives,
+            stable_for_ms,
+            initial_delay_ms,
+            timeout_ms,
+            ..
+        } = &step.kind
+        {
+            let mut names = HashSet::new();
+            if alternatives.is_empty() || initial_delay_ms > timeout_ms {
+                return Err(RuntimeError::Validation {
+                    message: "wait_any needs alternatives and initial_delay_ms <= timeout_ms"
+                        .into(),
+                });
+            }
+            for alt in alternatives {
+                if alt.name.is_empty()
+                    || !names.insert(&alt.name)
+                    || (alt.observer.is_empty() && alt.event_type.is_none())
+                {
+                    return Err(RuntimeError::Validation {
+                        message:
+                            "wait_any needs unique nonempty names and an observer or event_type"
+                                .into(),
+                    });
+                }
+                if alt.event_type.is_some()
+                    && (step.checkpoint_on_error || alt.stable_for_ms.is_some())
+                {
+                    return Err(RuntimeError::Validation { message: "event alternatives cannot be checkpointed or have their own stability window".into() });
+                }
+                if !alt.observer.is_empty()
+                    && alt.stable_for_ms.unwrap_or(*stable_for_ms) > timeout_ms - initial_delay_ms
+                {
+                    return Err(RuntimeError::Validation {
+                        message: format!(
+                            "wait_any alternative '{}' cannot stabilize within timeout_ms",
+                            alt.name
+                        ),
+                    });
+                }
+            }
+        }
         for label in step.label.iter() {
             if label.is_empty() {
                 return Err(RuntimeError::Validation {
@@ -227,8 +294,8 @@ fn validate_step_labels(
             | StepKind::Set { .. }
             | StepKind::Return { .. }
             | StepKind::WaitAny { .. }
-            | StepKind::Break
-            | StepKind::Continue
+            | StepKind::Break {}
+            | StepKind::Continue {}
             | StepKind::Handoff { .. } => {}
         }
     }

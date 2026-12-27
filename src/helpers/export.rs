@@ -163,7 +163,7 @@ fn scan_one_step(
         StepKind::Set { value } | StepKind::Return { value } => {
             check_value_tpl(value, owner, path, &step.label, scan);
         }
-        StepKind::Break | StepKind::Continue => {
+        StepKind::Break {} | StepKind::Continue {} => {
             if scan.loop_depth == 0 {
                 push_dep(
                     &mut scan.diagnostics,
@@ -209,8 +209,8 @@ fn scan_compound_step(
         | StepKind::Retry { .. }
         | StepKind::Set { .. }
         | StepKind::Return { .. }
-        | StepKind::Break
-        | StepKind::Continue => {}
+        | StepKind::Break {}
+        | StepKind::Continue {} => {}
     }
 }
 

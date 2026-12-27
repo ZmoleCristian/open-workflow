@@ -83,7 +83,10 @@ pub fn exec_step_slice<'a>(
                 StepSignal::Break => return Ok(StepSignal::Break),
                 StepSignal::Continue => return Ok(StepSignal::Continue),
                 StepSignal::Suspended(mut cp) => {
-                    let next_after = if has_nested_resume || is_container_step(&step.kind) {
+                    let next_after = if has_nested_resume
+                        || is_container_step(&step.kind)
+                        || cp.recovery.is_some()
+                    {
                         idx
                     } else {
                         idx.checked_add(1).ok_or_else(|| {
@@ -123,12 +126,49 @@ async fn exec_single_step(
     if resume_cursor.is_empty() {
         record_step_start(step, step_path, ctx.started);
     }
-    let outcome =
-        dispatch_step_kind(runtime, step, step_path, resume_cursor, child_frames, ctx).await?;
-    if let StepSignal::Value(ref val) = outcome {
-        apply_binding_and_postcondition(step, step_path, val, ctx)?;
+    if step.checkpoint_on_error
+        && let StepKind::CallNative { task, .. } = &step.kind
+        && !runtime
+            .native_tasks()
+            .get(task)
+            .is_some_and(|handler| handler.is_observation())
+    {
+        return Err(make_step_failure(
+            ctx,
+            step,
+            step_path,
+            ErrorCategory::Configuration,
+            DispatchState::NotStarted,
+            WorkflowError::configuration(
+                "checkpoint_on_error requires a registered observation task",
+            ),
+        ));
     }
-    Ok(outcome)
+    let outcome = dispatch_step_kind(runtime, step, step_path, resume_cursor, child_frames, ctx)
+        .await
+        .and_then(|signal| {
+            if let StepSignal::Value(ref val) = signal {
+                apply_binding_and_postcondition(step, step_path, val, ctx)?;
+            }
+            Ok(signal)
+        });
+    match outcome {
+        Err(failure)
+            if step.checkpoint_on_error
+                && failure.dispatch_state != DispatchState::DispatchedUncertain
+                && matches!(
+                    failure.category,
+                    ErrorCategory::Timeout
+                        | ErrorCategory::Postcondition
+                        | ErrorCategory::Transient
+                        | ErrorCategory::Transport
+                        | ErrorCategory::Host
+                ) =>
+        {
+            Ok(suspension(step, ctx, Value::Null, Some(failure)))
+        }
+        other => other,
+    }
 }
 
 fn record_step_start(step: &ProcedureStep, step_path: &str, started: &mut Vec<String>) {
@@ -161,16 +201,25 @@ async fn dispatch_step_kind(
         }
         StepKind::Set { value } => eval_set_or_return(step, step_path, value, false, ctx),
         StepKind::Return { value } => eval_set_or_return(step, step_path, value, true, ctx),
-        StepKind::Break => Ok(StepSignal::Break),
-        StepKind::Continue => Ok(StepSignal::Continue),
+        StepKind::Break {} => Ok(StepSignal::Break),
+        StepKind::Continue {} => Ok(StepSignal::Continue),
         StepKind::Handoff { payload } => build_handoff_signal(step, step_path, payload, ctx),
         StepKind::WaitAny {
             alternatives: alts,
             timeout_ms: tm,
             poll_interval_ms: pm,
+            initial_delay_ms,
+            stable_for_ms,
             fallback: fb,
         } => {
-            let a = wait_args(alts, *tm, *pm, fb.as_ref());
+            let a = WaitStepArgs {
+                alternatives: alts,
+                timeout_ms: *tm,
+                poll_interval_ms: *pm,
+                initial_delay_ms: *initial_delay_ms,
+                stable_for_ms: *stable_for_ms,
+                fallback: fb.as_ref(),
+            };
             exec_wait_any_step(runtime, step, step_path, a, ctx).await
         }
         StepKind::Match {
@@ -228,21 +277,9 @@ struct WaitStepArgs<'a> {
     alternatives: &'a [WaitAlternative],
     timeout_ms: u64,
     poll_interval_ms: Option<u64>,
+    initial_delay_ms: u64,
+    stable_for_ms: u64,
     fallback: Option<&'a Value>,
-}
-
-fn wait_args<'a>(
-    alternatives: &'a [WaitAlternative],
-    timeout_ms: u64,
-    poll_interval_ms: Option<u64>,
-    fallback: Option<&'a Value>,
-) -> WaitStepArgs<'a> {
-    WaitStepArgs {
-        alternatives,
-        timeout_ms,
-        poll_interval_ms,
-        fallback,
-    }
 }
 
 fn match_args<'a>(
@@ -306,6 +343,8 @@ async fn exec_wait_any_step(
         alternatives: args.alternatives,
         timeout_ms: args.timeout_ms,
         poll_interval_ms: args.poll_interval_ms,
+        initial_delay_ms: args.initial_delay_ms,
+        stable_for_ms: args.stable_for_ms,
         fallback: args.fallback,
         input: ctx.current,
         locals: ctx.locals,
@@ -368,12 +407,22 @@ fn build_handoff_signal(
             err,
         )
     })?;
-    Ok(StepSignal::Suspended(Checkpoint {
+    Ok(suspension(step, ctx, eval_payload, None))
+}
+
+fn suspension(
+    step: &ProcedureStep,
+    ctx: &ExecFrameCtx<'_>,
+    payload: Value,
+    recovery: Option<Box<HelperFailure>>,
+) -> StepSignal {
+    StepSignal::Suspended(Checkpoint {
         format_version: CHECKPOINT_FORMAT_VERSION,
         id: Uuid::new_v4().to_string(),
         root_procedure: ctx.procedure.workflow_ref(),
         handoff_label: step.label.clone(),
-        handoff_payload: eval_payload,
+        handoff_payload: payload,
+        recovery,
         frames: vec![ContinuationFrame {
             procedure: ctx.procedure.workflow_ref(),
             current_input: ctx.current.clone(),
@@ -382,7 +431,7 @@ fn build_handoff_signal(
             top_range_end: ctx.top_range_end,
         }],
         started: ctx.started.clone(),
-    }))
+    })
 }
 
 fn apply_binding_and_postcondition(
@@ -391,34 +440,50 @@ fn apply_binding_and_postcondition(
     val: &Value,
     ctx: &mut ExecFrameCtx<'_>,
 ) -> Result<(), Box<HelperFailure>> {
-    for bind_name in step.bind_as.iter() {
-        ctx.locals.insert(bind_name.clone(), val.clone());
-    }
-    for post_expr in step.postcondition.iter() {
-        let ok = eval_helper_bool(post_expr, val, ctx.locals).map_err(|err| {
-            make_step_failure(
-                ctx,
-                step,
-                step_path,
-                ErrorCategory::Postcondition,
-                DispatchState::CompletedFailed,
-                err,
-            )
-        })?;
-        if !ok {
-            return Err(make_step_failure(
-                ctx,
-                step,
-                step_path,
-                ErrorCategory::Postcondition,
-                DispatchState::CompletedFailed,
-                WorkflowError::validation(format!(
-                    "postcondition '{post_expr}' failed at {step_path}"
-                )),
-            ));
+    let saved = step
+        .bind_as
+        .as_ref()
+        .and_then(|name| ctx.locals.insert(name.clone(), val.clone()));
+    let result = (|| {
+        for post_expr in step.postcondition.iter() {
+            let ok = eval_helper_bool(post_expr, val, ctx.locals).map_err(|err| {
+                make_step_failure(
+                    ctx,
+                    step,
+                    step_path,
+                    ErrorCategory::Postcondition,
+                    DispatchState::CompletedFailed,
+                    err,
+                )
+            })?;
+            if !ok {
+                return Err(make_step_failure(
+                    ctx,
+                    step,
+                    step_path,
+                    ErrorCategory::Postcondition,
+                    DispatchState::CompletedFailed,
+                    WorkflowError::validation(format!(
+                        "postcondition '{post_expr}' failed at {step_path}"
+                    )),
+                ));
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err()
+        && let Some(name) = &step.bind_as
+    {
+        match saved {
+            Some(previous) => {
+                ctx.locals.insert(name.clone(), previous);
+            }
+            None => {
+                ctx.locals.remove(name);
+            }
         }
     }
-    Ok(())
+    result
 }
 
 pub async fn exec_call_native(

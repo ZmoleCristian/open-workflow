@@ -8,13 +8,13 @@ Add `open-workflow` to your `Cargo.toml`:
 
 ```toml
 # Full runtime (default: helpers + all protocol bindings + local process runner)
-open-workflow = "0.1"
+open-workflow = "0.2"
 
 # Minimal core engine only (no network transports, no subprocess runner, no helpers)
-open-workflow = { version = "0.1", default-features = false }
+open-workflow = { version = "0.2", default-features = false }
 
 # Helpers profile (ProcedureLoader, HelperRuntime, checkpoints, portable export; zero network or process deps)
-open-workflow = { version = "0.1", default-features = false, features = ["helpers"] }
+open-workflow = { version = "0.2", default-features = false, features = ["helpers"] }
 ```
 
 ## Cargo Features

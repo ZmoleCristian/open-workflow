@@ -115,6 +115,9 @@ pub struct Checkpoint {
     pub root_procedure: WorkflowRef,
     pub handoff_label: Option<String>,
     pub handoff_payload: Value,
+    /// Present only on an explicit observation checkpoint. Resume repeats the leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<Box<HelperFailure>>,
     pub frames: Vec<ContinuationFrame>,
     pub started: Vec<String>,
 }

@@ -177,8 +177,8 @@ fn lower_one_step(
     match &step.kind {
         StepKind::Set { value } => lower_set_step(step, step_path, value, &loop_id, ctx, out),
         StepKind::Return { value } => lower_return_step(step, step_path, value, &loop_id, ctx, out),
-        StepKind::Break => lower_loop_jump(step, step_path, &loop_id, true, ctx, out),
-        StepKind::Continue => lower_loop_jump(step, step_path, &loop_id, false, ctx, out),
+        StepKind::Break {} => lower_loop_jump(step, step_path, &loop_id, true, ctx, out),
+        StepKind::Continue {} => lower_loop_jump(step, step_path, &loop_id, false, ctx, out),
         StepKind::CallChild {
             namespace: ns,
             name,

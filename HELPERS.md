@@ -50,3 +50,39 @@ All helper integration tests live under `tests/`:
 | [tests/helpers_jq_and_scoping.rs](tests/helpers_jq_and_scoping.rs) | AST-based jq lexical bindings (`as <pat>`, shadowing, interpolation, reserved prefixes), loop scope restoration on normal exit/`break`/`continue`/`return`/resume, `collect_as` precedence, and all four scheduler modes. |
 | [tests/helpers_match_and_export.rs](tests/helpers_match_and_export.rs) | Strict missing-tag vs unknown-tag `match` dispatch, zero sentinel collision, all JSON value types, nested `match`, early `return`, `for_each` non-array validation, and exact `empty`/multi-output cardinality. |
 | [tests/helpers_jq_comments_and_export.rs](tests/helpers_jq_comments_and_export.rs) | Trailing and backslash-continued jq `#` comments across all export composition sites while preserving `#` inside string literals. |
+
+## Observation timing and explicit recovery (0.2)
+
+These fields belong to helper procedures (`document` and `steps`). The standard Open Workflow DSL remains at 1.1.0. Helper step definitions, alternatives, match branches, discriminants and retry policies reject unknown fields. Data supplied in `input`, `with`, `value` and `payload` follows the applicable task or application schema.
+
+```yaml
+- label: classify
+  op: wait_any
+  bind_as: decision
+  timeout_ms: 5000
+  poll_interval_ms: 100
+  initial_delay_ms: 150
+  stable_for_ms: 300
+  checkpoint_on_error: true
+  alternatives:
+    - name: complete
+      observer: example.ready
+      stable_for_ms: 0
+    - name: unavailable
+      observer: example.unavailable
+      stable_for_ms: 600
+```
+
+- The observer names are examples. Register them on the host. A poll checks alternatives in declaration order. The first eligible one wins. If none qualify, the next poll is scheduled within the remaining budget.
+- Both timing fields default to zero. The initial delay precedes the first sample and counts toward the timeout. Each observer tracks its own first positive sample. A pending sample resets that timer. The winner carries its most recent payload. A later immediate match can win while an earlier match is still tentative.
+- Stability describes sampled truth, not payload equality. A change between polls can go unseen. Use a condition that identifies the new state when waiting for a transition.
+- Event subscriptions start before the initial delay. A discrete event has no stability window. An event alternative cannot request its own stability window or a recovery checkpoint.
+- A configured `fallback` on timeout completes the step with `{name: "timeout", payload: ...}`. The observer timeout and a cancellation of the whole runtime are distinct.
+
+### Recovery contract
+
+Set `checkpoint_on_error: true` only on a polling `wait_any` or a `call_native` whose handler declares `is_observation() == true`. The latter defaults to false. Only opt in if repeating that task is safe. Validation and configuration errors, unconfirmed dispatches and uncertain effects are excluded. Eligible errors include timeout, postcondition, transient, transport and host errors.
+
+The runtime returns `ProcedureOutcome::Suspended` with `checkpoint.recovery` containing the original failure. The host can inspect its path, iteration, category and dispatch state. A recovery checkpoint re-enters the failed observation, preserving the previous input, bindings, branch, loop progress and child frames. A normal handoff has no recovery failure and continues after the handoff step. Resume uses a new observation budget. Enclosing retry blocks are sealed across suspension. Repeated failed observations can suspend again. Only the host initiates resume.
+
+Use `resume_checkpoint_json` with the original definitions and resources. Treat checkpoints as private execution state. Top-level ranges start fresh, and a diagnostic path alone cannot restore locals, iteration or effects.

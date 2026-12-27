@@ -82,6 +82,11 @@ impl HostTaskError {
 }
 
 pub trait HostTaskHandler: Send + Sync {
+    /// Only read-only tasks can be repeated after an explicit checkpoint resume.
+    fn is_observation(&self) -> bool {
+        false
+    }
+
     fn invoke<'a>(
         &'a self,
         arguments: Value,

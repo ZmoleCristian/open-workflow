@@ -87,6 +87,8 @@ pub struct WaitAnyInput<'a> {
     pub alternatives: &'a [WaitAlternative],
     pub timeout_ms: u64,
     pub poll_interval_ms: Option<u64>,
+    pub initial_delay_ms: u64,
+    pub stable_for_ms: u64,
     pub fallback: Option<&'a Value>,
     pub input: &'a Value,
     pub locals: &'a BTreeMap<String, Value>,
@@ -117,11 +119,39 @@ pub async fn execute_wait_any(params: WaitAnyInput<'_>) -> Result<Value, HostTas
             WorkflowError::configuration(format!("invalid wait_any timeout: {err}")),
         )
     })?;
-    let deadline = params.clock.now() + chrono_timeout;
+    let deadline = params
+        .clock
+        .now()
+        .checked_add_signed(chrono_timeout)
+        .ok_or_else(|| {
+            HostTaskError::not_started(
+                ErrorCategory::Configuration,
+                WorkflowError::configuration("wait_any deadline overflow"),
+            )
+        })?;
     let mut event_rx = params.event_bus.subscribe();
+    let mut since = vec![None; params.alternatives.len()];
+    let expired = || handle_wait_timeout(params.fallback, params.input, params.locals);
+    // Subscribe before delaying the first sample. Events are discrete, not levels.
+    if params.initial_delay_ms > 0 {
+        params
+            .clock
+            .sleep(Duration::from_millis(params.initial_delay_ms).min(timeout_dur))
+            .await;
+    }
 
     loop {
-        if let Field::Present(winner) = poll_alternatives_once(&params).await? {
+        let remaining = deadline
+            .signed_duration_since(params.clock.now())
+            .to_std()
+            .unwrap_or_default();
+        let mut next_poll = poll_dur;
+        let observed = tokio::select! {
+            biased;
+            result = poll_alternatives_once(&params, &mut since, &mut next_poll) => result?,
+            () = params.clock.sleep(remaining) => return expired(),
+        };
+        if let Field::Present(winner) = observed {
             return Ok(winner);
         }
         if params.clock.now() >= deadline {
@@ -129,7 +159,7 @@ pub async fn execute_wait_any(params: WaitAnyInput<'_>) -> Result<Value, HostTas
         }
         let remaining = deadline.signed_duration_since(params.clock.now());
         let step_sleep = match remaining.to_std() {
-            Ok(rem) => rem.min(poll_dur),
+            Ok(rem) => rem.min(next_poll),
             Err(err) => {
                 tracing::warn!(error = %err, "wait_any deadline already elapsed");
                 return handle_wait_timeout(params.fallback, params.input, params.locals);
@@ -153,8 +183,12 @@ pub async fn execute_wait_any(params: WaitAnyInput<'_>) -> Result<Value, HostTas
     }
 }
 
-async fn poll_alternatives_once(params: &WaitAnyInput<'_>) -> Result<Field<Value>, HostTaskError> {
-    for alt in params.alternatives {
+async fn poll_alternatives_once(
+    params: &WaitAnyInput<'_>,
+    since: &mut [Option<chrono::DateTime<chrono::Utc>>],
+    next_poll: &mut Duration,
+) -> Result<Field<Value>, HostTaskError> {
+    for (alt, first) in params.alternatives.iter().zip(since) {
         if alt.event_type.iter().count() > 0 && alt.observer.is_empty() {
             continue;
         }
@@ -171,9 +205,20 @@ async fn poll_alternatives_once(params: &WaitAnyInput<'_>) -> Result<Field<Value
             .map_err(|err| HostTaskError::not_started(ErrorCategory::Validation, err))?;
         match observer.poll_condition(args, params.resources).await? {
             ObservationStatus::Matched(payload) => {
-                return Ok(Field::Present(build_wait_winner(&alt.name, payload)));
+                let stable =
+                    Duration::from_millis(alt.stable_for_ms.unwrap_or(params.stable_for_ms));
+                let now = params.clock.now();
+                let elapsed = now
+                    .signed_duration_since(*first.get_or_insert(now))
+                    .to_std()
+                    .unwrap_or_default();
+                if elapsed >= stable {
+                    return Ok(Field::Present(build_wait_winner(&alt.name, payload)));
+                }
+                // A tentative match must not prevent a later decisive alternative from winning.
+                *next_poll = (*next_poll).min(stable - elapsed);
             }
-            ObservationStatus::Pending => {}
+            ObservationStatus::Pending => *first = None,
         }
     }
     Ok(Field::Absent)

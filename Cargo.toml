@@ -1,6 +1,6 @@
 [package]
 name = "open-workflow"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "An embeddable Rust runtime for the Open Workflow Specification 1.1.0"
 license = "Apache-2.0"
@@ -9,7 +9,7 @@ repository = "https://github.com/ZmoleCristian/open-workflow"
 documentation = "https://docs.rs/open-workflow"
 keywords = ["workflow", "orchestration", "open-workflow", "yaml", "json"]
 categories = ["asynchronous", "development-tools"]
-include = ["/src/**", "/README.md", "/LICENSE"]
+include = ["/src/**", "/README.md", "/HELPERS.md", "/CONFORMANCE.md", "/LICENSE"]
 
 [features]
 default = ["full"]
@@ -127,3 +127,7 @@ required-features = ["full"]
 [[test]]
 name = "spec_protocols_processes"
 required-features = ["full"]
+
+[[test]]
+name = "helpers_observation"
+required-features = ["helpers"]
