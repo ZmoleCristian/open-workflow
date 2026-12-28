@@ -8,13 +8,13 @@ Add `open-workflow` to your `Cargo.toml`:
 
 ```toml
 # Full runtime (default: helpers + all protocol bindings + local process runner)
-open-workflow = "0.2"
+open-workflow = "0.3"
 
 # Minimal core engine only (no network transports, no subprocess runner, no helpers)
-open-workflow = { version = "0.2", default-features = false }
+open-workflow = { version = "0.3", default-features = false }
 
 # Helpers profile (ProcedureLoader, HelperRuntime, checkpoints, portable export; zero network or process deps)
-open-workflow = { version = "0.2", default-features = false, features = ["helpers"] }
+open-workflow = { version = "0.3", default-features = false, features = ["helpers"] }
 ```
 
 ## Cargo Features
@@ -105,6 +105,28 @@ steps:
     Ok(())
 }
 ```
+
+## Live execution progress
+
+Version 0.3 adds an opt-in [progress observer](https://docs.rs/open-workflow/0.3.0/open_workflow/progress/) for standard workflows and helper procedures. No document changes or extra features are required. The host chooses how to schedule the execution, route notifications and retain results.
+
+```rust
+use open_workflow::{ExecutionControl, ProgressEvent, WorkflowEngine};
+
+let control = ExecutionControl::new().with_progress_observer(|event: ProgressEvent| {
+    if let Some(step) = &event.step {
+        println!("{} #{} {} {:?}", event.execution_id, event.sequence, step.step_path, event.phase);
+    }
+});
+let report = WorkflowEngine::new().execute_with_control(&workflow, input, control).await?;
+```
+
+- A run event has `step: None`. Use the run's terminal phase to close the progress view. A failed step can still be retried or caught. Keep the final report for the authoritative output or error.
+- Sequence numbers start at one per execution. `started_sequence` pairs transitions even when a loop visits a path repeatedly. Parallel branches share an execution ID. Standard subworkflows have their own ID and a `parent_execution_id`.
+- Events carry definition names, labels, paths, operation kinds, branch, iteration, attempt and elapsed milliseconds. They omit input, output, local variables, handler arguments, failure text and checkpoint payloads. Treat names and labels as visible metadata.
+- Callbacks execute inline. Forward events with a nonblocking send or keep the latest snapshot. Events from one execution are delivered in order. Separate executions can call the same observer concurrently. An interrupted future may already have produced external effects.
+
+See [helper progress and resume](HELPERS.md#live-progress) for range execution, nested procedures and checkpoints.
 
 ## Built-In vs External-Provider Capabilities
 

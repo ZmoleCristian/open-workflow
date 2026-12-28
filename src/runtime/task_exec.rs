@@ -124,8 +124,10 @@ pub async fn execute_for_task(
             restore_loop_vars(state, &for_task.each, prev_each, &for_task.at, prev_at);
             break;
         }
+        let previous = state.iteration.replace(idx);
         let iter_res =
             execute_task_list_boxed(&for_task.do_tasks, &do_ptr, current, state, engine).await;
+        state.iteration = previous;
         restore_loop_vars(state, &for_task.each, prev_each, &for_task.at, prev_at);
         let outcome = iter_res?;
         current = outcome.output;

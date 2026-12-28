@@ -37,6 +37,8 @@ pub struct ExecState {
     pub extra_vars: BTreeMap<String, Value>,
     pub trace: SharedTrace,
     pub branch_label: Option<String>,
+    pub progress: crate::progress::Progress,
+    pub iteration: Option<usize>,
     pub current_attempt: u64,
     pub in_extension: bool,
     pub step_count: usize,
@@ -50,9 +52,17 @@ impl ExecState {
         raw_input: Value,
         started_at: DateTime<Utc>,
         subflow_depth: usize,
-        control: ExecutionControl,
+        mut control: ExecutionControl,
     ) -> Self {
         let workflow_id = Uuid::new_v4().to_string();
+        let progress = match &control.observer {
+            Some(observer) => crate::progress::Progress::new(
+                observer.clone(),
+                workflow_id.clone(),
+                control.parent_execution_id.replace(workflow_id.clone()),
+            ),
+            None => crate::progress::Progress::default(),
+        };
         let instance_name = format!(
             "{}-{}.{}",
             workflow.document.name, workflow_id, workflow.document.namespace
@@ -67,6 +77,8 @@ impl ExecState {
             extra_vars: BTreeMap::new(),
             trace: SharedTrace::new(),
             branch_label: None,
+            progress,
+            iteration: None,
             current_attempt: 1,
             in_extension: false,
             step_count: 0,
@@ -86,6 +98,8 @@ impl ExecState {
             extra_vars: self.extra_vars.clone(),
             trace: self.trace.clone(),
             branch_label: Some(branch_name),
+            progress: self.progress.clone(),
+            iteration: self.iteration,
             current_attempt: self.current_attempt,
             in_extension: self.in_extension,
             step_count: self.step_count,

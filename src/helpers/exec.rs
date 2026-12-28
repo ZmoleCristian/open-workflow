@@ -1,3 +1,4 @@
+use crate::ProgressPhase;
 use crate::config::{
     CHECKPOINT_FORMAT_VERSION, Field, FieldSlot, empty_json_object, first_vec_mut, inspect_slot,
     pop_vec_front,
@@ -95,8 +96,14 @@ impl HelperRuntime {
         input: Value,
         resources: &HostResources,
     ) -> ProcedureOutcome<Value> {
-        self.run_procedure_internal(procedure, input, Field::Absent, resources)
-            .await
+        self.run_observed(
+            procedure,
+            Ok(input),
+            Field::Absent,
+            resources,
+            std::convert::identity,
+        )
+        .await
     }
 
     pub async fn run_typed<I: Serialize, O: DeserializeOwned>(
@@ -105,24 +112,14 @@ impl HelperRuntime {
         input: &I,
         resources: &HostResources,
     ) -> ProcedureOutcome<O> {
-        let input_json = match serde_json::to_value(input) {
-            Ok(v) => v,
-            Err(err) => {
-                tracing::warn!(error = %err, "typed helper input serialization failed");
-                return ProcedureOutcome::Faulted {
-                    failure: make_root_failure(
-                        procedure,
-                        ErrorCategory::Validation,
-                        DispatchState::NotStarted,
-                        WorkflowError::validation(format!("typed input serialize error: {err}")),
-                    ),
-                    evidence: Vec::new(),
-                    started: Vec::new(),
-                };
-            }
-        };
-        let raw_outcome = self.run_json(procedure, input_json, resources).await;
-        convert_outcome_typed(procedure, raw_outcome)
+        self.run_observed(
+            procedure,
+            serde_json::to_value(input),
+            Field::Absent,
+            resources,
+            |outcome| convert_outcome_typed(procedure, outcome),
+        )
+        .await
     }
 
     pub async fn run_range_json(
@@ -132,8 +129,14 @@ impl HelperRuntime {
         input: Value,
         resources: &HostResources,
     ) -> ProcedureOutcome<Value> {
-        self.run_procedure_internal(procedure, input, Field::Present(range), resources)
-            .await
+        self.run_observed(
+            procedure,
+            Ok(input),
+            Field::Present(range),
+            resources,
+            std::convert::identity,
+        )
+        .await
     }
 
     pub async fn run_range_typed<I: Serialize, O: DeserializeOwned>(
@@ -143,29 +146,76 @@ impl HelperRuntime {
         input: &I,
         resources: &HostResources,
     ) -> ProcedureOutcome<O> {
-        let input_json = match serde_json::to_value(input) {
-            Ok(v) => v,
-            Err(err) => {
-                tracing::warn!(error = %err, "typed range input serialization failed");
-                return ProcedureOutcome::Faulted {
-                    failure: make_root_failure(
-                        procedure,
-                        ErrorCategory::Validation,
-                        DispatchState::NotStarted,
-                        WorkflowError::validation(format!("typed input serialize error: {err}")),
-                    ),
-                    evidence: Vec::new(),
-                    started: Vec::new(),
-                };
+        self.run_observed(
+            procedure,
+            serde_json::to_value(input),
+            Field::Present(range),
+            resources,
+            |outcome| convert_outcome_typed(procedure, outcome),
+        )
+        .await
+    }
+
+    async fn run_observed<O>(
+        &self,
+        procedure: &Procedure,
+        input: serde_json::Result<Value>,
+        range: Field<RangeSpec>,
+        resources: &HostResources,
+        decode: impl FnOnce(ProcedureOutcome<Value>) -> ProcedureOutcome<O>,
+    ) -> ProcedureOutcome<O> {
+        let scoped = resources.for_run();
+        let resources = scoped.as_ref().unwrap_or(resources);
+        let run = resources
+            .progress
+            .begin(ProgressPhase::Started, || (procedure.workflow_ref(), None));
+        let raw = match input {
+            Ok(value) => {
+                self.run_procedure_internal(procedure, value, range, resources)
+                    .await
             }
+            Err(err) => ProcedureOutcome::Faulted {
+                failure: make_root_failure(
+                    procedure,
+                    ErrorCategory::Validation,
+                    DispatchState::NotStarted,
+                    WorkflowError::validation(format!("typed input serialize error: {err}")),
+                ),
+                evidence: Vec::new(),
+                started: Vec::new(),
+            },
         };
-        let raw = self
-            .run_range_json(procedure, range, input_json, resources)
-            .await;
-        convert_outcome_typed(procedure, raw)
+        let outcome = decode(raw);
+        run.finish(outcome_phase(&outcome));
+        outcome
     }
 
     pub async fn resume_checkpoint_json(
+        &self,
+        checkpoint: Checkpoint,
+        resources: &HostResources,
+    ) -> ProcedureOutcome<Value> {
+        self.resume_observed(checkpoint, resources, std::convert::identity)
+            .await
+    }
+
+    async fn resume_observed<O>(
+        &self,
+        checkpoint: Checkpoint,
+        resources: &HostResources,
+        decode: impl FnOnce(ProcedureOutcome<Value>) -> ProcedureOutcome<O>,
+    ) -> ProcedureOutcome<O> {
+        let scoped = resources.for_run();
+        let resources = scoped.as_ref().unwrap_or(resources);
+        let run = resources.progress.begin(ProgressPhase::Resumed, || {
+            (checkpoint.root_procedure.clone(), None)
+        });
+        let outcome = decode(self.resume_internal(checkpoint, resources).await);
+        run.finish(outcome_phase(&outcome));
+        outcome
+    }
+
+    async fn resume_internal(
         &self,
         checkpoint: Checkpoint,
         resources: &HostResources,
@@ -251,8 +301,7 @@ impl HelperRuntime {
         resources: &HostResources,
     ) -> ProcedureOutcome<O> {
         let root_ref = checkpoint.root_procedure.clone();
-        let raw = self.resume_checkpoint_json(checkpoint, resources).await;
-        match self
+        self.resume_observed(checkpoint, resources, |raw| match self
             .loader
             .resolve(&root_ref.namespace, &root_ref.name, &root_ref.version)
         {
@@ -261,7 +310,7 @@ impl HelperRuntime {
                 tracing::warn!(error = %err, "procedure not found while decoding typed checkpoint");
                 convert_outcome_by_ref(root_ref, raw)
             }
-        }
+        }).await
     }
 
     async fn run_procedure_internal(
@@ -679,5 +728,13 @@ fn convert_outcome_by_ref<O: DeserializeOwned>(
             evidence,
             started,
         },
+    }
+}
+
+fn outcome_phase<T>(outcome: &ProcedureOutcome<T>) -> ProgressPhase {
+    match outcome {
+        ProcedureOutcome::Completed { .. } => ProgressPhase::Completed,
+        ProcedureOutcome::Suspended { .. } => ProgressPhase::Suspended,
+        ProcedureOutcome::Faulted { .. } => ProgressPhase::Faulted,
     }
 }

@@ -15,6 +15,7 @@ use crate::helpers::model::{
 use crate::helpers::types::{
     Checkpoint, ContinuationFrame, DispatchState, ErrorCategory, FrameCursor, HelperFailure,
 };
+use crate::{ProgressPhase, StepProgress};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -56,6 +57,33 @@ pub fn exec_step_slice<'a>(
             let step = &steps[idx];
             let step_path = format!("{path_prefix}/{idx}");
             let has_nested_resume = !resume_cursor.is_empty();
+            let phase = if has_nested_resume {
+                ProgressPhase::Resumed
+            } else {
+                ProgressPhase::Started
+            };
+            let span = ctx.resources.progress.begin(phase, || {
+                let native_task = match &step.kind {
+                    StepKind::CallNative { task, .. }
+                    | StepKind::Match {
+                        discriminant: MatchDiscriminant::NativeTask { task, .. },
+                        ..
+                    } => Some(task.clone()),
+                    _ => None,
+                };
+                (
+                    ctx.procedure.workflow_ref(),
+                    Some(StepProgress {
+                        step_path: step_path.clone(),
+                        label: step.label.clone(),
+                        operation: (&step.kind).into(),
+                        native_task,
+                        iteration: ctx.iteration,
+                        attempt: ctx.attempt,
+                        branch: None,
+                    }),
+                )
+            });
             let sig = exec_single_step(
                 runtime,
                 step,
@@ -64,8 +92,13 @@ pub fn exec_step_slice<'a>(
                 std::mem::take(&mut child_frames),
                 ctx,
             )
-            .await?;
-            match sig {
+            .await;
+            span.finish(match &sig {
+                Ok(StepSignal::Suspended(_)) => ProgressPhase::Suspended,
+                Ok(_) => ProgressPhase::Completed,
+                Err(_) => ProgressPhase::Faulted,
+            });
+            match sig? {
                 StepSignal::Value(val) => {
                     *ctx.current = val;
                     idx = idx.checked_add(1).ok_or_else(|| {

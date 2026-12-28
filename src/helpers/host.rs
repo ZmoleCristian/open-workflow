@@ -1,5 +1,6 @@
 use crate::error::WorkflowError;
 use crate::helpers::types::{DispatchState, ErrorCategory, EvidenceItem, HelperFailure};
+use crate::progress::{Observer, Progress};
 use serde_json::Value;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -11,14 +12,35 @@ pub type HelperFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Default)]
 pub struct HostResources {
+    observer: Option<Observer>,
+    pub(super) progress: Progress,
     entries: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
 }
 
 impl HostResources {
     pub fn empty() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
+        Self::default()
+    }
+
+    /// Observe helper runs using these resources, including ranges and resumes.
+    /// The callback is synchronous. Use a nonblocking send to forward events.
+    pub fn with_progress_observer(
+        mut self,
+        observer: impl Fn(crate::ProgressEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.observer = Some(Observer::new(observer));
+        self
+    }
+
+    // Only observed runs need a scoped view. Share the actual resources, even when
+    // the same host is executing multiple procedures concurrently.
+    pub(super) fn for_run(&self) -> Option<Self> {
+        let observer = self.observer.clone()?;
+        Some(Self {
+            observer: self.observer.clone(),
+            progress: Progress::new(observer, uuid::Uuid::new_v4().to_string(), None),
+            entries: self.entries.clone(),
+        })
     }
 
     pub fn insert<T: Send + Sync + 'static>(&mut self, resource: T) {

@@ -352,3 +352,22 @@ pub fn parse_procedure_json(
     proc.validate()?;
     Ok(proc)
 }
+
+impl From<&StepKind> for crate::Operation {
+    fn from(kind: &StepKind) -> Self {
+        match kind {
+            StepKind::CallNative { .. } => Self::CallNative,
+            StepKind::CallChild { .. } => Self::CallChild,
+            StepKind::Set { .. } => Self::Set,
+            StepKind::Return { .. } => Self::Return,
+            StepKind::Match { .. } => Self::Match,
+            StepKind::WaitAny { .. } => Self::WaitAny,
+            StepKind::While { .. } => Self::While,
+            StepKind::ForEach { .. } => Self::ForEach,
+            StepKind::Break {} => Self::Break,
+            StepKind::Continue {} => Self::Continue,
+            StepKind::Handoff { .. } => Self::Handoff,
+            StepKind::Retry { .. } => Self::Retry,
+        }
+    }
+}

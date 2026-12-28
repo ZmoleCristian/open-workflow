@@ -98,6 +98,8 @@ pub enum ControlState {
 
 #[derive(Debug, Clone)]
 pub struct ExecutionControl {
+    pub(crate) observer: Option<crate::progress::Observer>,
+    pub(crate) parent_execution_id: Option<String>,
     tx: Arc<watch::Sender<ControlState>>,
     rx: watch::Receiver<ControlState>,
 }
@@ -107,9 +109,21 @@ impl ExecutionControl {
     pub fn new() -> Self {
         let (tx, rx) = watch::channel(ControlState::Active);
         Self {
+            observer: None,
+            parent_execution_id: None,
             tx: Arc::new(tx),
             rx,
         }
+    }
+
+    /// Receive live run and task transitions on this control and its clones.
+    /// The callback is synchronous. Use a nonblocking send to forward events.
+    pub fn with_progress_observer(
+        mut self,
+        observer: impl Fn(crate::ProgressEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.observer = Some(crate::progress::Observer::new(observer));
+        self
     }
 
     pub fn suspend(&self) {

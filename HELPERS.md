@@ -86,3 +86,27 @@ Set `checkpoint_on_error: true` only on a polling `wait_any` or a `call_native` 
 The runtime returns `ProcedureOutcome::Suspended` with `checkpoint.recovery` containing the original failure. The host can inspect its path, iteration, category and dispatch state. A recovery checkpoint re-enters the failed observation, preserving the previous input, bindings, branch, loop progress and child frames. A normal handoff has no recovery failure and continues after the handoff step. Resume uses a new observation budget. Enclosing retry blocks are sealed across suspension. Repeated failed observations can suspend again. Only the host initiates resume.
 
 Use `resume_checkpoint_json` with the original definitions and resources. Treat checkpoints as private execution state. Top-level ranges start fresh, and a diagnostic path alone cannot restore locals, iteration or effects.
+
+## Live progress
+
+Install an observer on the resources passed to `run_json`, `run_range_json`, `resume_checkpoint_json` or their typed equivalents. Standard documents use `WorkflowEngine::execute_with_control` with an observer on `ExecutionControl`.
+
+```rust
+use open_workflow::helpers::HostResources;
+
+let resources = HostResources::empty().with_progress_observer(|event| {
+    if let Some(step) = &event.step {
+        println!("{} #{} {} {:?} {:?} attempt {}",
+            event.execution_id, event.sequence, step.step_path,
+            step.operation, event.phase, step.attempt);
+    }
+});
+let outcome = runtime.run_json(&procedure, input, &resources).await;
+```
+
+Each call has an independent `execution_id`, including concurrent calls sharing the same resources. Capture the host job ID in the callback if the host also needs its own correlation key. The callback runs synchronously. Keep it short and use a nonblocking channel for I/O.
+
+- The first event has no step and phase `started` or `resumed`. The last run event has phase `completed`, `faulted`, `suspended` or `interrupted`. A dropped future reports interruption. The host decides whether to retry a potentially dispatched operation.
+- Child procedures share the execution ID and sequence. Each step reports the owning `workflow` and its own `step_path`. Ranges preserve the original indices. Loop iterations start at zero and retry attempts at one. `native_task` names a registered handler, including a native match discriminant.
+- Each step opens before dispatch and finishes after its postcondition. A `wait_any` stays open during the wait. Individual polls do not generate events. A root output validation or typed decoding error can still fault a run after the last step completes.
+- A handoff or recovery checkpoint closes the current run as `suspended`. Resume opens a fresh sequence. Re-entered containers report `resumed`. A retried read reports `started`. Completed steps are never replayed into the event stream. Use `ProcedureOutcome` for the checkpoint, evidence and output.

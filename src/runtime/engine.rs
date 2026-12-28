@@ -19,6 +19,7 @@ use crate::runtime::task_exec::{
 };
 use crate::runtime::try_exec::execute_try_task;
 use crate::transport::ResolvedAuth;
+use crate::{ProgressPhase, StepProgress};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -92,12 +93,16 @@ async fn execute_workflow_internal(
         subflow_depth,
         control,
     );
+    let run = state.progress.begin(ProgressPhase::Started, || {
+        (state.workflow.workflow_ref(), None)
+    });
     state.emit_wf_started(engine);
 
     let result = run_workflow_pipeline(engine, &mut state, raw_input).await;
     match result {
         Ok(output) => {
             state.emit_wf_completed(engine);
+            run.finish(ProgressPhase::Completed);
             let snap = state.trace.snapshot();
             Ok(ExecutionReport {
                 workflow_id: state.workflow_id,
@@ -118,9 +123,11 @@ async fn execute_workflow_internal(
                 .any(|d| d.contains("workflow execution cancelled"))
             {
                 state.emit_wf_cancelled_if_absent(engine);
+                run.finish(ProgressPhase::Cancelled);
                 StatusPhase::Cancelled
             } else {
                 state.emit_wf_faulted(engine, &fault);
+                run.finish(ProgressPhase::Faulted);
                 StatusPhase::Faulted
             };
             let snap = state.trace.snapshot();
@@ -397,6 +404,20 @@ pub async fn execute_named_task(
     );
     state.record_task_transition(name, pointer, StatusPhase::Running, engine);
 
+    let step = state.progress.begin(ProgressPhase::Started, || {
+        (
+            state.workflow.workflow_ref(),
+            Some(StepProgress {
+                step_path: pointer.to_owned(),
+                label: Some(name.to_owned()),
+                operation: (&task.kind).into(),
+                native_task: None,
+                iteration: state.iteration,
+                attempt: state.current_attempt,
+                branch: state.branch_label.clone(),
+            }),
+        )
+    });
     let exec_res = execute_started_task(
         TaskStartContext {
             name,
@@ -410,7 +431,13 @@ pub async fn execute_named_task(
         engine,
     )
     .await;
-    record_task_outcome(exec_res, name, pointer, state, engine)
+    let result = record_task_outcome(exec_res, name, pointer, state, engine);
+    step.finish(if result.is_ok() {
+        ProgressPhase::Completed
+    } else {
+        ProgressPhase::Faulted
+    });
+    result
 }
 
 fn record_task_outcome(
